@@ -1,9 +1,8 @@
-for brew_bin in "${commands[brew]}" /opt/homebrew/bin/brew /usr/local/bin/brew /home/linuxbrew/.linuxbrew/bin/brew; do
-  [[ -x "$brew_bin" ]] || continue
-  eval "$("$brew_bin" shellenv)"
-  break
-done
-unset brew_bin
+if [[ -x /opt/homebrew/bin/brew ]]; then
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+elif [[ -x /usr/local/bin/brew ]]; then
+  eval "$(/usr/local/bin/brew shellenv)"
+fi
 
 typeset -U path PATH
 [[ -d "$HOME/.local/bin" ]] && path=("$HOME/.local/bin" "${path[@]}")
@@ -22,11 +21,7 @@ if (( $+commands[fzf] )); then
 fi
 
 for plugin in zsh-autosuggestions zsh-syntax-highlighting; do
-  for plugin_dir in "${HOMEBREW_PREFIX:-/usr/local}/share" /usr/share/zsh/plugins /usr/share; do
-    plugin_file="$plugin_dir/$plugin/$plugin.zsh"
-    [[ -r "$plugin_file" ]] || continue
-    source "$plugin_file"
-    break
-  done
+  plugin_file="${HOMEBREW_PREFIX:-/opt/homebrew}/share/$plugin/$plugin.zsh"
+  [[ -r "$plugin_file" ]] && source "$plugin_file"
 done
-unset plugin plugin_dir plugin_file
+unset plugin plugin_file

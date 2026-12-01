@@ -10,6 +10,10 @@ opt.smartcase = true
 opt.splitright = true
 opt.splitbelow = true
 opt.scrolloff = 8
+opt.tabstop = 2
+opt.shiftwidth = 2
+opt.expandtab = true
+opt.completeopt = { "menuone", "noselect", "popup" }
 
 local map = vim.keymap.set
 map("i", "jk", "<Esc>", { desc = "Exit insert mode" })
