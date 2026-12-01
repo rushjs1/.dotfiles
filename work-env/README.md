@@ -48,14 +48,38 @@ nvim --headless -c 'helptags ALL' -c q
 | `Space w` | Save the current file |
 | `Space sv` and `Space sh` | Split the window vertically or horizontally |
 | `Space tn` and `Space tp` | Move between tabs |
+| `Space tt` and `Space vt` | Open a terminal in a horizontal or vertical split |
+| `x` | Delete a character without copying it |
+| `J` and `K` | Scroll half a page down or up and center the cursor |
+| `G` | Jump to the end of the file and center it |
+| `J` and `K` in visual mode | Move the selected lines down or up |
+| `m` in visual mode | Leave visual mode |
+| `r` and `E` | Redo, or move to the end of the word and start typing |
+| `Space +` and `Space -` | Increase or decrease the number under the cursor |
 | `Space p` and `Space ff` | Find files or search their contents with Telescope |
 | `Space fc` and `Space fb` | Search for the word under the cursor or find an open buffer |
+| `Space fr`, `Space ht`, and `Space /` | Find a recent file, search help, or search the current file |
+| `Space td` and `Space r` | List diagnostics or references to the word under the cursor in Telescope |
 | `[h` and `]h` | Jump between changes with Gitsigns |
 | `Space hp`, `Space hs`, and `Space hb` | Preview a change, stage it, or show blame for the current line |
+| `Space hr` | Undo the change under the cursor |
+| `Space hs` and `Space hr` in visual mode | Stage or undo the selected lines |
+| `Space hS` and `Space hR` | Stage or undo every change in the file |
+| `Space hB` | Turn blame at the end of the current line on or off |
+| `Space dt` and `Space hD` | Compare the file with the staged version or with the commit before the latest one |
+| `ih` | Select the change under the cursor, as in `vih` or `dih` |
 | `Ctrl+n` and `Ctrl+p` | Complete words in insert mode, or move through an open completion menu |
 | `Ctrl+y` | Accept the selected completion. Enter and Tab do not accept it. |
 | `Ctrl+e` | Close the completion menu without inserting anything |
 | `Ctrl+x Ctrl+o` | Request language-server completion when a server is attached |
+| `gd`, `gD`, `gi`, and `gr` | Go to the definition, declaration, or implementation, or list references |
+| `gtr`, `gti`, and `gtd` | List references, implementations, or type definitions in Telescope |
+| `hd` and `Space d` | Show documentation for the word under the cursor or the diagnostics on the current line |
+| `Space ca` and `Space rn` | Show code actions or rename the symbol under the cursor |
+| `Space td` with a language server | List diagnostics for the current file in Telescope |
+| `Space rs` | Restart the language server. This needs Neovim 0.12 or later. |
+
+Neovim provides `[d` and `]d` to jump between diagnostics and `gc` to toggle comments by default, so the config does not map them. Pressing `Space hs` on a change that is already staged unstages it.
 
 When a language server is attached, the completion menu opens as you type. Nothing is inserted until you pick an item with `Ctrl+n` or `Ctrl+p`.
 
