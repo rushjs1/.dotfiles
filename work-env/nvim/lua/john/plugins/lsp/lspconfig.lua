@@ -79,11 +79,6 @@ return {
       },
     })
 
-    local MASON_ROOT = vim.fn.stdpath("data") .. "/mason"
-    local VUE_PKG = MASON_ROOT .. "/packages/vue-language-server"
-
-    local vue_language_server_path = VUE_PKG .. "/node_modules/@vue/language-server"
-
     vim.lsp.config("lua_ls", {
       capabilities = capabilities,
       settings = {
@@ -102,44 +97,6 @@ return {
 
     vim.lsp.config("ts_ls", {
       capabilities = capabilities,
-      filetypes = {
-        "javascript",
-        "javascriptreact",
-        "typescript",
-        "typescriptreact",
-        "vue",
-      },
-      init_options = {
-        plugins = {
-          {
-            name = "@vue/typescript-plugin",
-            location = vue_language_server_path,
-            languages = { "javascript", "typescript", "vue" },
-          },
-        },
-      },
-    })
-
-    vim.lsp.config("vue_ls", {
-      capabilities = capabilities,
-      cmd = function(dispatchers, config)
-        local project_root = config.root_dir or vim.fn.getcwd()
-        local typescript_lib = vim.fs.find("node_modules/typescript/lib", {
-          path = project_root,
-          upward = true,
-          type = "directory",
-        })[1]
-
-        if not typescript_lib then
-          vim.notify(
-            "vue_ls requires TypeScript in the project. Install it with your package manager (for example, `npm install --save-dev typescript`).",
-            vim.log.levels.ERROR
-          )
-          return
-        end
-
-        return vim.lsp.rpc.start({ "vue-language-server", "--stdio", "--tsdk=" .. typescript_lib }, dispatchers)
-      end,
     })
 
     vim.lsp.config("emmet_ls", {
@@ -152,57 +109,11 @@ return {
         "sass",
         "scss",
         "less",
-        "svelte",
-        "vue",
-        "blade",
       },
-    })
-
-    vim.lsp.config("tailwindcss", {
-      capabilities = capabilities,
-      filetypes = {
-        "html",
-        "typescriptreact",
-        "javascriptreact",
-        "vue",
-      },
-    })
-
-    vim.lsp.config("clangd", {
-      capabilities = capabilities,
-      filetypes = {
-        "c",
-        "cpp",
-        "objc",
-        "objcpp",
-      },
-    })
-
-    vim.lsp.config("pyright", {
-      capabilities = capabilities,
-    })
-
-    vim.lsp.config("gopls", {
-      capabilities = capabilities,
-    })
-
-    vim.lsp.config("jdtls", {
-      capabilities = capabilities,
-    })
-
-    vim.lsp.config("roslyn_ls", {
-      capabilities = capabilities,
     })
 
     vim.lsp.enable("lua_ls")
     vim.lsp.enable("ts_ls")
-    vim.lsp.enable("vue_ls")
     vim.lsp.enable("emmet_ls")
-    vim.lsp.enable("tailwindcss")
-    vim.lsp.enable("clangd")
-    vim.lsp.enable("pyright")
-    vim.lsp.enable("gopls")
-    vim.lsp.enable("jdtls")
-    vim.lsp.enable("roslyn_ls")
   end,
 }

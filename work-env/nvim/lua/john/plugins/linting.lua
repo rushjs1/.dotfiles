@@ -57,7 +57,6 @@ return {
       typescriptreact = { "eslint_d" },
       vue = { "eslint_d" },
       svelte = { "eslint_d" },
-      php = { "phpcs" },
     }
 
     local lint_augroup = vim.api.nvim_create_augroup("lint", { clear = true })

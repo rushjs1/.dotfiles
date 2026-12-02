@@ -24,63 +24,28 @@ Command+Shift+Left and Command+Shift+Right move the current tab. The Meslo font 
 
 ## Neovim
 
-Run `:echo stdpath('config')` in Neovim to find the directory for [`init.lua`](nvim/init.lua). With the default paths, the file is `~/.config/nvim/init.lua`. The config uses relative line numbers, case-aware search, two-space indentation, and split and tab shortcuts before you install any plugins.
+The [`nvim`](nvim) folder is the personal `nvim-lazy` config with the parts the client machine does not need taken out. Copy the whole folder, including `lazy-lock.json`, to `~/.config/nvim`.
 
-Install the following packages to get Telescope search and Git signs. The plugin setup requires Neovim 0.11.7 or later built with LuaJIT, Git, and ripgrep. In Zsh, run these commands once, then restart Neovim. For a custom Neovim profile, set `pack_dir` to the result of `:echo stdpath('data')` followed by `/site/pack/client/start`.
-
-Each plugin is checked out at the commit the personal config uses, so the code matches what has already been tested. After each `checkout`, Git prints a "detached HEAD" note. That is expected because the plugin is on a fixed commit instead of a branch. The last command builds the help tags so `:help telescope` and `:help gitsigns` work.
+Install the tools the config builds and runs with. The Treesitter parsers and two plugins compile C code, so the Xcode command-line tools must be present. If `xcode-select -p` prints an error, run `xcode-select --install`. Mason installs the language servers with npm, so Node.js must be on your `PATH`.
 
 ```sh
-pack_dir="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/site/pack/client/start"
-mkdir -p "$pack_dir"
-git clone https://github.com/nvim-lua/plenary.nvim.git "$pack_dir/plenary.nvim"
-git -C "$pack_dir/plenary.nvim" checkout 74b06c6c75e4eeb3108ec01852001636d85a932b
-git clone https://github.com/nvim-telescope/telescope.nvim.git "$pack_dir/telescope.nvim"
-git -C "$pack_dir/telescope.nvim" checkout 40aedd8a68c78a656a10a8d62d80c54af59420fb
-git clone https://github.com/lewis6991/gitsigns.nvim.git "$pack_dir/gitsigns.nvim"
-git -C "$pack_dir/gitsigns.nvim" checkout d4854fa9a94b5c8b37dd209fb4a19e98e764186f
-nvim --headless -c 'helptags ALL' -c q
+brew install neovim ripgrep tree-sitter-cli node
+xcode-select -p
 ```
 
-| Key | Action |
-| --- | --- |
-| `jk` | Exit insert mode |
-| `Space w` | Save the current file |
-| `Space sv` and `Space sh` | Split the window vertically or horizontally |
-| `Space tn` and `Space tp` | Move between tabs |
-| `Space tt` and `Space vt` | Open a terminal in a horizontal or vertical split |
-| `x` | Delete a character without copying it |
-| `J` and `K` | Scroll half a page down or up and center the cursor |
-| `G` | Jump to the end of the file and center it |
-| `J` and `K` in visual mode | Move the selected lines down or up |
-| `m` in visual mode | Leave visual mode |
-| `r` and `E` | Redo, or move to the end of the word and start typing |
-| `Space +` and `Space -` | Increase or decrease the number under the cursor |
-| `Space p` and `Space ff` | Find files or search their contents with Telescope |
-| `Space fc` and `Space fb` | Search for the word under the cursor or find an open buffer |
-| `Space fr`, `Space ht`, and `Space /` | Find a recent file, search help, or search the current file |
-| `Space td` and `Space r` | List diagnostics or references to the word under the cursor in Telescope |
-| `[h` and `]h` | Jump between changes with Gitsigns |
-| `Space hp`, `Space hs`, and `Space hb` | Preview a change, stage it, or show blame for the current line |
-| `Space hr` | Undo the change under the cursor |
-| `Space hs` and `Space hr` in visual mode | Stage or undo the selected lines |
-| `Space hS` and `Space hR` | Stage or undo every change in the file |
-| `Space hB` | Turn blame at the end of the current line on or off |
-| `Space dt` and `Space hD` | Compare the file with the staged version or with the commit before the latest one |
-| `ih` | Select the change under the cursor, as in `vih` or `dih` |
-| `Ctrl+n` and `Ctrl+p` | Complete words in insert mode, or move through an open completion menu |
-| `Ctrl+y` | Accept the selected completion. Enter and Tab do not accept it. |
-| `Ctrl+e` | Close the completion menu without inserting anything |
-| `Ctrl+x Ctrl+o` | Request language-server completion when a server is attached |
-| `gd`, `gD`, `gi`, and `gr` | Go to the definition, declaration, or implementation, or list references |
-| `gtr`, `gti`, and `gtd` | List references, implementations, or type definitions in Telescope |
-| `hd` and `Space d` | Show documentation for the word under the cursor or the diagnostics on the current line |
-| `Space ca` and `Space rn` | Show code actions or rename the symbol under the cursor |
-| `Space td` with a language server | List diagnostics for the current file in Telescope |
-| `Space rs` | Restart the language server. This needs Neovim 0.12 or later. |
+On first launch, lazy.nvim clones each plugin from GitHub at the commit in `lazy-lock.json` and compiles the Treesitter parsers. Mason then installs `ts_ls`, `lua_ls`, and `emmet_ls` in the background. Run `:Mason` to watch the progress, then reopen the file so the servers attach. lazy.nvim installs itself from its latest stable release, so its own line in `lazy-lock.json` changes after the first launch. That is expected.
 
-Neovim provides `[d` and `]d` to jump between diagnostics and `gc` to toggle comments by default, so the config does not map them. Pressing `Space hs` on a change that is already staged unstages it.
+Install the linter and the Lua formatter once with Mason. The linter runs only in projects that have an ESLint config. Prettier comes from the project's own `node_modules`, so files are formatted with the version and settings the project uses.
 
-When a language server is attached, the completion menu opens as you type. Nothing is inserted until you pick an item with `Ctrl+n` or `Ctrl+p`.
+```vim
+:MasonInstall eslint_d stylua
+```
 
-Choose a language server once you know the project stack. Install the server through your usual package source, then configure it with `vim.lsp.config` and enable it with `vim.lsp.enable`. Use the project's formatter command for the first pass.
+The client config leaves out these parts of the personal config.
+
+- claude-code.nvim, because it sends code to an outside service.
+- diffstream.nvim and peek-css, because they are private repositories that the client machine cannot clone.
+- The `dev` block that loads personal plugins from `~/plugins`. The public personal plugins, clock.nvim and nuxt-goto.nvim, install from GitHub like any other plugin.
+- The Vue, Go, Python, Java, C#, C, PHP, and Blade language servers, formatters, linters, and Treesitter parsers.
+
+The lock file pins nvim-lsp-file-operations to a newer commit than the personal config. The older commit fails every 30 seconds on a new machine because its log file does not exist yet.

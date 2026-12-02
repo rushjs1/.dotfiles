@@ -58,7 +58,3 @@ vim.keymap.set("n", "<leader>do", "<cmd>DiffviewOpen<CR>", { desc = "Open Diffvi
 vim.keymap.set("n", "<leader><leader>t", ":ClockShowTime<cr>")
 vim.keymap.set("n", "<leader><leader>s", ":ClockSelectTime<cr>")
 vim.keymap.set("n", "<leader><leader>dt", ":ClockToggleTimer<cr>")
-vim.keymap.set("n", "<leader><leader>d", ":DiffstreamOpen<cr>")
-vim.keymap.set("n", "<leader>dc", ":DiffstreamClose<cr>")
-vim.keymap.set("n", "<leader>ds", ":DiffstreamSelectBranch<cr>")
-vim.keymap.set("n", "<leader>dh", ":DiffstreamHideTests<cr>")
