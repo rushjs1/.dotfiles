@@ -22,6 +22,14 @@ Open the active config with `ghostty +edit-config` and enter the settings in [`c
 
 Command+Shift+Left and Command+Shift+Right move the current tab. The Meslo font is optional. Homebrew provides it through the `font-meslo-lg-nerd-font` cask. Remove the `font-family` line to use Ghostty's default font.
 
+## IdeaVim
+
+Install IdeaVim from **Settings > Plugins** in your JetBrains IDE. Enter the settings from [`.ideavimrc`](ideavim/.ideavimrc) in `~/.ideavimrc`. [JetBrains IdeaVim setup](https://github.com/JetBrains/ideavim#setup)
+
+- The current line shows its number and surrounding lines show relative distances. `scrolloff=8` keeps eight lines of context when possible. Yanks and pastes use the system clipboard.
+- `jk` exits insert mode. In normal mode, `J` and `K` scroll half a page and center the cursor, `G` jumps to the last line and centers it, and `E` starts inserting after the end of the word. Space is the leader key. `Space p` opens Go to File and `Space w` saves the current document.
+- In visual mode, `m` exits the selection and `J` and `K` move selected lines down or up.
+
 ## Neovim
 
 The [`nvim`](nvim) folder is the personal `nvim-lazy` config with the parts the client machine does not need taken out. Copy the whole folder, including `lazy-lock.json`, to `~/.config/nvim`.
