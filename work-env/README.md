@@ -10,6 +10,17 @@ Use [`.zshrc`](zsh/.zshrc) in your home directory, or under `ZDOTDIR` if set. If
 - The prompt shows the current directory. Zsh keeps up to 2,000 history entries in memory and saves up to 1,000. The arrow keys search history using what you've typed. With fzf installed, Ctrl+R opens fuzzy history search.
 - The final block loads autosuggestions and syntax highlighting from Homebrew when they are installed.
 
+To try the optional Daybook prompt, run these commands from the repository root.
+
+```zsh
+zsh -f
+source ./work-env/zsh/daybook-prompt.zsh
+```
+
+The prompt uses Zsh and Git. It shows the directory and Git status on the left, with the last command's exit status and the clock on the right. The Node label appears when Node is on your `PATH`. Set `DAYBOOK_PROMPT_PLAIN=1` before sourcing the file to use standard characters.
+
+To use the prompt at startup, copy [`daybook-prompt.zsh`](zsh/daybook-prompt.zsh) next to `.zshrc`. Add `source "${ZDOTDIR:-$HOME}/daybook-prompt.zsh"` after the `PROMPT` assignment.
+
 Install the tools with Homebrew. The Zsh integration requires fzf 0.48 or newer. Neovim uses ripgrep for project search.
 
 ```sh
