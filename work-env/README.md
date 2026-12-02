@@ -10,6 +10,16 @@ Use [`.zshrc`](zsh/.zshrc) in your home directory, or under `ZDOTDIR` if set. If
 - The prompt shows the current directory. Zsh keeps up to 2,000 history entries in memory and saves up to 1,000. The arrow keys search history using what you've typed. With fzf installed, Ctrl+R opens fuzzy history search.
 - The final block loads autosuggestions and syntax highlighting from Homebrew when they are installed.
 
+To try the optional Zsh theme, run `zsh -f` from the repository root. At the new prompt, source the theme.
+
+```zsh
+source ./work-env/zsh/theme.zsh
+```
+
+The clean shell skips your startup settings, including inline suggestions. Type `exit` to return to your usual shell.
+
+To use the theme at startup, copy [`theme.zsh`](zsh/theme.zsh) next to `.zshrc`. Add `source "${ZDOTDIR:-$HOME}/theme.zsh"` after the `PROMPT` assignment. Set `ZSH_THEME_PLAIN=1` before sourcing the file to use standard characters.
+
 Install the tools with Homebrew. The Zsh integration requires fzf 0.48 or newer. Neovim uses ripgrep for project search.
 
 ```sh
