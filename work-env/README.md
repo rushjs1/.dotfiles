@@ -22,6 +22,14 @@ Open the active config with `ghostty +edit-config` and enter the settings in [`c
 
 Command+Shift+Left and Command+Shift+Right move the current tab. The Meslo font is optional. Homebrew provides it through the `font-meslo-lg-nerd-font` cask. Remove the `font-family` line to use Ghostty's default font.
 
+## Herdr
+
+If you use Herdr for tabs and panes, install it with `brew install herdr` and enter the settings from [`config.toml`](herdr/config.toml) in `~/.config/herdr/config.toml`. Run `herdr config check` to validate the file. [Herdr setup](https://herdr.dev/tui/docs/install/)
+
+- Ctrl+Space is the prefix. After the prefix, `t` opens a tab, the arrow keys move between tabs, and `h` splits a pane horizontally. `w` opens a workspace, `s` picks one, and `[` and `]` move between workspaces.
+- After the prefix, `p` opens Go to, `b` edits scrollback, `e` toggles the sidebar, `r` reloads the config, and Shift+S opens settings.
+- The config keeps the custom palette, 32-column sidebar, and top-right position for in-app toasts. It skips first-run setup, starts new panes in Zsh, and turns off saving pane screen history across restarts.
+
 ## IdeaVim
 
 Install IdeaVim from **Settings > Plugins** in your JetBrains IDE. Enter the settings from [`.ideavimrc`](ideavim/.ideavimrc) in `~/.ideavimrc`. [JetBrains IdeaVim setup](https://github.com/JetBrains/ideavim#setup)
