@@ -5,7 +5,9 @@ brew "ripgrep"
 brew "stow"
 
 # Language tooling
+brew "eslint_d"
 brew "node"
+brew "stylua"
 brew "tree-sitter-cli"
 
 # macOS applications and fonts

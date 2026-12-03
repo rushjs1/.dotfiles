@@ -17,5 +17,3 @@ Shell, terminal, and editor settings.
    git clone <repo-url> ~/.dotfiles
    ~/.dotfiles/install.sh
    ```
-
-3. In Neovim, run `:MasonInstall eslint_d stylua` to add linting and Lua formatting.
