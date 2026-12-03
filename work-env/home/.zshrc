@@ -9,9 +9,11 @@ typeset -U path PATH
 
 if (( $+commands[fnm] )); then
   eval "$(fnm env --use-on-cd)"
-  # zsh remembers where it found node. Forget that after fnm switches versions on cd.
+  # zsh remembers where it found node. Forget that after fnm switches versions on cd. The hook needs a
+  # function name; registering the rehash builtin directly turns it into a missing autoload function.
+  _fnm_rehash() { builtin rehash; }
   autoload -Uz add-zsh-hook
-  add-zsh-hook chpwd rehash
+  add-zsh-hook chpwd _fnm_rehash
 fi
 
 source "$HOME/.config/zsh/theme.zsh"

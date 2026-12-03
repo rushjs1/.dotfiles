@@ -49,14 +49,20 @@ local find_eslint_config = function(bufnr)
 end
 
 -- Flat-config ESLint resolves the config's imports from the working directory, so it runs from the
--- config's folder. Older configs run from the folder that installs ESLint, which is where the
--- project's own lint command runs and where .eslintignore lives.
-local eslint_install_dir = function(bufnr)
+-- config's folder. Older configs read .eslintignore from the working directory, so they run from the
+-- nearest folder with one, up to the folder that installs ESLint. Without one, they run from that
+-- install folder, where the project's own lint command runs.
+local legacy_eslint_root = function(bufnr)
+  local ignore_dir
   for dir in vim.fs.parents(vim.api.nvim_buf_get_name(bufnr)) do
+    if not ignore_dir and vim.uv.fs_stat(vim.fs.joinpath(dir, ".eslintignore")) then
+      ignore_dir = dir
+    end
     if vim.uv.fs_stat(vim.fs.joinpath(dir, "node_modules", "eslint")) then
-      return dir
+      return ignore_dir or dir
     end
   end
+  return ignore_dir
 end
 
 local lint_from_config_dir = function(lint, bufnr)
@@ -64,7 +70,7 @@ local lint_from_config_dir = function(lint, bufnr)
   local cwd = config and vim.fs.dirname(config)
 
   if config and not vim.fs.basename(config):match("^eslint%.config%.") then
-    cwd = eslint_install_dir(bufnr) or cwd
+    cwd = legacy_eslint_root(bufnr) or cwd
   end
 
   lint.try_lint(nil, { cwd = cwd })
