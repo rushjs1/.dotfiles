@@ -1,0 +1,30 @@
+# Command-line tools
+brew "fzf"
+brew "gh"
+brew "lazygit"
+brew "neovim"
+brew "ripgrep"
+brew "stow"
+
+# Containers
+brew "colima"
+brew "docker"
+brew "lazydocker"
+
+# Language tooling
+brew "eslint_d"
+brew "fnm"
+brew "stylua"
+brew "tree-sitter-cli"
+
+# macOS applications and fonts
+cask "devpod"
+cask "font-meslo-lg-nerd-font"
+cask "ghostty"
+
+# Shell
+brew "zsh-autosuggestions"
+brew "zsh-syntax-highlighting"
+
+# Terminal multiplexer
+brew "herdr"
