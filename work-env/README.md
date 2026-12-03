@@ -14,6 +14,6 @@ Shell, terminal, and editor settings.
 2. Clone this repo and run the install script.
 
    ```sh
-   git clone <repo-url> ~/.dotfiles
+   git clone https://github.com/rushjs1/dotfiles-minimal.git ~/.dotfiles
    ~/.dotfiles/install.sh
    ```
