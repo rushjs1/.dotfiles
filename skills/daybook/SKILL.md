@@ -21,6 +21,11 @@ Establish the date and collect enough information to account for the day. Reuse 
 
 Ask concise, grouped questions. Do not infer hours or billing status from activity. If totals do not reconcile, point out the exact discrepancy and resolve it with the user.
 
+### Internal billing categories
+
+- Classify the monthly company lunch under `E-g internal -> miscellaneous`.
+- Classify `Meeting with Randy Cox` under `E-g internal -> Advocee:1 on 1`.
+
 ## Reconstruct work context
 
 When useful and available, inspect relevant commit messages, diffs, task or chat history, and other sources the user identifies. Use this evidence to identify the day's general objective, client-facing deliverables, and meaningful outcomes—not to determine how long the work took or to narrate the implementation process.
@@ -43,12 +48,25 @@ Treat every billable entry as client-visible:
 - Mention blockers or follow-up work only when they materially affect the deliverable, and frame them briefly in terms of impact or next steps rather than internal technical causes.
 - Describe partial work honestly; do not imply completion when the evidence only shows progress.
 
-Present a clean draft grouped by date. Include per-entry hours, billable status, billable and non-billable subtotals, and the daily total when those figures are known. Clearly mark any unresolved facts instead of filling them in.
+For draft or review requests, present the entries in chat grouped by date. Include per-entry hours, billable status, billable and non-billable subtotals, and the daily total when those figures are known. Clearly mark any unresolved facts instead of filling them in.
 
-## Enter entries in Obsidian
+## Save to Daybook Timer
 
-Only modify Obsidian when the user asks for it. Use the available computer-use capability to work in the Obsidian application when requested.
+When the user asks to log, add, or update local Daybook Timer entries, edit the daily Markdown files under `~/.daybook` directly with filesystem tools. A request to save is enough once the date, hours, and billing details are clear. If local file access is unavailable, return a draft and identify the intended path.
 
-Before editing, inspect nearby entries in the Daybook folder—preferably in the note for the current pay period—to learn the actual heading, date, ordering, wording, and time-format conventions. Identify the correct pay-period document from its contents rather than guessing from a filename. Preserve the note's existing content and formatting, place the new entries under the correct date, and avoid duplicates.
+1. Use the user's local calendar date. New notes go in `~/.daybook/YYYY/MM/Pay Period A/MM-DD-YYYY.md` for days 1–15 or `~/.daybook/YYYY/MM/Pay Period B/MM-DD-YYYY.md` for days 16 through the end of the month. Use zero-padded months and days. Check both `MM-DD-YYYY.md` and the older `YYYY-MM-DD.md` in the correct pay-period folder and at the root of `~/.daybook`. Edit the single existing file in place. If multiple files match, report their paths and resolve the duplicate with the user before editing.
+2. Read the target and, if needed, nearby daily notes for the entry format. For a new note, start with the date heading, for example `### Tuesday, November 24th 2026`, followed by a blank line. If there's no nearby format to follow, use a line like `- 1.5 h · billable · Client — Description`. Preserve existing text, frontmatter, and formatting. Check for entries already recorded and update any existing subtotals or daily total affected by the edit.
+3. Write UTF-8 using an atomic file update. Recheck that the file and any alternate paths match what you read just before writing. If the files changed, reread and reconcile before retrying. For a scripted writer, hold an exclusive `flock` on the open `~/.daybook` directory during the final check and write to coordinate with Daybook Timer saves. Create new notes without replacing an existing file.
+4. Reread the saved note and verify the date, entries, hours, billing labels, and totals. Report what you recorded, the daily total when known, and the saved file path.
 
-If a factual or hours-related ambiguity would make the saved record unreliable, ask the user before writing. After editing, reread the affected section and verify the date, text, hours, billing labels, totals, and surrounding content. Report what was entered and call out anything that still needs the user's confirmation.
+## Edit the Obsidian archive when requested
+
+Treat the old half-month notes shown in Daybook Timer's Obsidian archive as historical reference. When the user specifically asks to edit the archive in Obsidian, use the available computer-use capability. Identify the pay-period note from its contents, preserve nearby formatting, and check for duplicates under the correct date. Reread the affected section to verify the entries, hours, billing labels, and totals.
+
+## Dashboard timesheet entry when explicitly requested
+
+Open, read, or change Dashboard only when the user explicitly asks for Dashboard work. Use the entry workflow below when the user asks to enter rows there, for example `$daybook enter this pay period in Dashboard`.
+
+1. Read the requested pay period in `~/.daybook`. If none is specified, use the current local pay period and state its dates. Outline the proposed entries by date with the project, task or category, hours, billing status or leave type, and description. Show daily and pay-period totals.
+2. Resolve any gaps with the user and get explicit approval of the final list before saving entries in Dashboard.
+3. After approval, use computer use in [Dashboard](https://dashboard.e-gineering.com/). Check existing rows, skip matching entries, and flag conflicts for review. Use **Add Entry** to save the approved daily rows and verify the entries and totals. **Leave the timesheet unsubmitted for the user. NEVER submit the timesheet, you are just simply adding the day-to-day entries.**
