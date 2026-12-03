@@ -1,5 +1,6 @@
 # Command-line tools
 brew "fzf"
+brew "gh"
 brew "lazygit"
 brew "neovim"
 brew "ripgrep"
@@ -17,6 +18,7 @@ brew "stylua"
 brew "tree-sitter-cli"
 
 # macOS applications and fonts
+cask "devpod"
 cask "font-meslo-lg-nerd-font"
 cask "ghostty"
 
