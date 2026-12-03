@@ -87,8 +87,6 @@
   "terminal.external.osxExec": "Ghostty.app",
   "terminal.integrated.fontFamily": "MesloLGS Nerd Font",
   "terminal.integrated.fontSize": 14,
-  "errorLens.fontSize": "14",
-  "errorLens.margin": "10ch",
   "editor.semanticHighlighting.enabled": true,
   "workbench.colorCustomizations": {
     "[Darker+]": {

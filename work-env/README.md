@@ -24,8 +24,7 @@ Shell, terminal, and editor settings for a work Mac.
 
    ```sh
    code --install-extension vscodevim.vim --install-extension esbenp.prettier-vscode \
-     --install-extension usernamehw.errorlens --install-extension PKief.material-icon-theme \
-     --install-extension borekb.darker-plus-theme
+     --install-extension PKief.material-icon-theme --install-extension borekb.darker-plus-theme
    ```
 
 ## Good to know
@@ -43,4 +42,4 @@ Shell, terminal, and editor settings for a work Mac.
 - **Herdr** adds tabs and panes. Run `herdr` to start it, then press Ctrl+Space before each shortcut.
 - **IdeaVim** brings Vim keys to JetBrains IDEs. Install the IdeaVim plugin in the IDE first.
 - **Neovim** is set up for TypeScript, React, and Lua. It formats with the Prettier installed in each project.
-- **VS Code** has Vim keys, Prettier on save, inline errors, and the Darker+ theme.
+- **VS Code** has Vim keys, Prettier on save, and the Darker+ theme.
