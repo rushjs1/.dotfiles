@@ -23,6 +23,21 @@ brew bundle --no-upgrade --file="$DOTFILES_DIR/Brewfile"
 mkdir -p "$HOME/.config/herdr" "$HOME/Library/Application Support/Code/User" \
   "$HOME/.agents/skills" "$HOME/.claude/skills"
 
+# Stow refuses to replace existing files, so move each file it would replace into a dated backup
+# folder first. Links that already point into this repository are left alone.
+BACKUP_DIR="$HOME/.dotfiles-backups/$(date +%Y%m%d-%H%M%S)"
+while IFS= read -r -d '' file; do
+  relative="${file#"$DOTFILES_DIR/home/"}"
+  target="$HOME/$relative"
+
+  if [[ -e "$target" || -L "$target" ]] &&
+    [[ "$(realpath "$target" 2>/dev/null || true)" != "$(realpath "$file")" ]]; then
+    mkdir -p "$(dirname "$BACKUP_DIR/$relative")"
+    mv "$target" "$BACKUP_DIR/$relative"
+    echo "Backed up: $target -> $BACKUP_DIR/$relative"
+  fi
+done < <(find "$DOTFILES_DIR/home" \( -type f -o -type l \) -print0)
+
 echo "Linking config files"
 stow --dir="$DOTFILES_DIR" --target="$HOME" home
 
