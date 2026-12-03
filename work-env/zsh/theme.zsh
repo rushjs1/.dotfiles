@@ -9,6 +9,7 @@ _zsh_theme_refresh() {
   local snapshot line branch commit xy marker
   local -A counts=(ahead 0 behind 0 conflicts 0 staged 0 unstaged 0 untracked 0)
   psvar[_zsh_theme_git_slot]=''
+  psvar[_zsh_theme_git_dirty_slot]=''
 
   if snapshot=$(command git --no-optional-locks status --porcelain=v2 --branch \
       --ahead-behind --untracked-files=all 2>/dev/null); then
@@ -40,6 +41,9 @@ _zsh_theme_refresh() {
       done
       # %v displays the label literally even when PROMPT_SUBST is enabled.
       psvar[_zsh_theme_git_slot]=$git_label
+      if (( counts[conflicts] || counts[staged] || counts[unstaged] )); then
+        psvar[_zsh_theme_git_dirty_slot]=1
+      fi
     fi
   fi
 
@@ -68,6 +72,13 @@ _zsh_theme_refresh() {
   if (( ! ${+_zsh_theme_git_slot} )); then
     typeset -gi _zsh_theme_git_slot=$(( ${#psvar} + 1 ))
     typeset -gi _zsh_theme_node_slot=$(( _zsh_theme_git_slot + 1 ))
+  fi
+  if (( ! ${+_zsh_theme_git_dirty_slot} )); then
+    local -i last_slot=${#psvar}
+    if (( _zsh_theme_node_slot > last_slot )); then
+      last_slot=$_zsh_theme_node_slot
+    fi
+    typeset -gi _zsh_theme_git_dirty_slot=$(( last_slot + 1 ))
   fi
 
   typeset -gi _zsh_theme_plain=0
@@ -102,13 +113,15 @@ _zsh_theme_refresh() {
     failure='error %?'
   fi
 
-  local green='#50ffa1' blue='#3173ec' yellow='#fff58b'
+  local green='#50ffa1' blue='#3173ec' mint='#53ffd0' yellow='#fff58b'
   local navy='#173b58' lavender='#c997f2' ink='#101923' white='#f0f3ff' red='#ff7474'
 
   local location="%K{$green}%F{$ink} $os %F{$green}%K{$blue}$right_arrow"
   location+="%F{$white} $folder%~ "
-  local git_block="%F{$blue}%K{$yellow}$right_arrow%F{$ink} $git_icon%${_zsh_theme_git_slot}v "
-  git_block+="%k%F{$yellow}$right_arrow"
+  local git_content="$right_arrow%F{$ink} $git_icon%${_zsh_theme_git_slot}v %k"
+  local git_clean="%K{$mint}$git_content%F{$mint}$right_arrow"
+  local git_dirty="%K{$yellow}$git_content%F{$yellow}$right_arrow"
+  local git_block="%F{$blue}%${_zsh_theme_git_dirty_slot}(V|$git_dirty|$git_clean)"
   local location_end="%k%F{$blue}$right_arrow"
   PROMPT="$location%${_zsh_theme_git_slot}(V|$git_block|$location_end)%f "
 
