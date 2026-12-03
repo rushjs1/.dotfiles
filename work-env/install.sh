@@ -18,29 +18,42 @@ echo "Installing Homebrew packages"
 bundle_failed=0
 brew bundle --no-upgrade --file="$DOTFILES_DIR/Brewfile" || bundle_failed=1
 
+if ! command -v stow >/dev/null 2>&1; then
+  echo "Stow did not install, so no settings were changed. Fix the errors above, then run this script again." >&2
+  exit 1
+fi
+
+stow_home() {
+  stow --dir="$DOTFILES_DIR" --target="$HOME" "$@" home
+}
+
 # Apps write their own files into these folders: Herdr and VS Code logs and caches, and skills
 # that agents install. With real directories in place, Stow links only the files from this
 # repository, so the rest stays out of it.
 mkdir -p "$HOME/.config/herdr" "$HOME/Library/Application Support/Code/User" \
   "$HOME/.agents/skills" "$HOME/.claude/skills"
 
-# Stow refuses to replace existing files, so move each file it would replace into a dated backup
-# folder first. Links that already point into this repository are left alone.
-BACKUP_DIR="$HOME/.dotfiles-backups/$(date +%Y%m%d-%H%M%S)"
-while IFS= read -r -d '' file; do
-  relative="${file#"$DOTFILES_DIR/home/"}"
-  target="$HOME/$relative"
-
-  if [[ -e "$target" || -L "$target" ]] &&
-    [[ "$(realpath "$target" 2>/dev/null || true)" != "$(realpath "$file")" ]]; then
-    mkdir -p "$(dirname "$BACKUP_DIR/$relative")"
-    mv "$target" "$BACKUP_DIR/$relative"
-    echo "Backed up: $target -> $BACKUP_DIR/$relative"
-  fi
-done < <(find "$DOTFILES_DIR/home" \( -type f -o -type l \) -print0)
+# Stow won't replace anything it didn't create. Its dry run names each conflicting path, so move those
+# into a backup folder first. Links move as links, so the files they point to stay where they are.
+BACKUP_DIR="$HOME/.dotfiles-backups/$(date +%Y%m%d-%H%M%S)-$$"
+moved=()
+while IFS= read -r relative; do
+  mkdir -p "$(dirname "$BACKUP_DIR/$relative")"
+  mv "$HOME/$relative" "$BACKUP_DIR/$relative"
+  moved+=("$relative")
+  echo "Backed up: ~/$relative -> $BACKUP_DIR/$relative"
+done < <(stow_home --no 2>&1 | sed -n \
+  -e 's/^  \* cannot stow .* over existing target \(.*\) since .*/\1/p' \
+  -e 's/^  \* existing target is not owned by stow: //p')
 
 echo "Linking config files"
-stow --dir="$DOTFILES_DIR" --target="$HOME" home
+if ! stow_home; then
+  for ((i = ${#moved[@]} - 1; i >= 0; i--)); do
+    mv "$BACKUP_DIR/${moved[i]}" "$HOME/${moved[i]}"
+  done
+  echo "Linking failed, so the backed-up files were moved back. See the errors above." >&2
+  exit 1
+fi
 
 if ((bundle_failed)); then
   echo "Some Homebrew packages did not install. The settings are linked. Fix the errors above, then run this script again." >&2
