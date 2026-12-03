@@ -2,6 +2,16 @@
 
 Use these files as a reference when entering settings on the work machine.
 
+## Homebrew packages
+
+The [`Brewfile`](Brewfile) lists every tool this setup uses. From this folder, install them all with one command. Remove a line first to skip that package.
+
+```sh
+brew bundle --file=Brewfile
+```
+
+It installs fzf, ripgrep, the two Zsh plugins, Neovim, Node.js, the tree-sitter CLI, Herdr, Ghostty, and the Meslo Nerd Font.
+
 ## Zsh
 
 Use [`.zshrc`](zsh/.zshrc) in your home directory, or under `ZDOTDIR` if set. If an existing startup file already calls `compinit`, keep one call.
@@ -20,21 +30,17 @@ The clean shell skips your startup settings, including inline suggestions. Type 
 
 To use the theme at startup, copy [`theme.zsh`](zsh/theme.zsh) next to `.zshrc`. Add `source "${ZDOTDIR:-$HOME}/theme.zsh"` after the `PROMPT` assignment. Set `ZSH_THEME_PLAIN=1` before sourcing the file to use standard characters.
 
-Install the tools with Homebrew. The Zsh integration requires fzf 0.48 or newer. Neovim uses ripgrep for project search.
-
-```sh
-brew install fzf zsh-autosuggestions zsh-syntax-highlighting ripgrep
-```
+The Zsh integration requires fzf 0.48 or newer. Neovim uses ripgrep for project search.
 
 ## Ghostty
 
 Open the active config with `ghostty +edit-config` and enter the settings in [`config`](ghostty/config). It carries over the color palette, the solid block cursor, and the window padding.
 
-Command+Shift+Left and Command+Shift+Right move the current tab. The Meslo font is optional. Homebrew provides it through the `font-meslo-lg-nerd-font` cask. Remove the `font-family` line to use Ghostty's default font.
+Command+Shift+Left and Command+Shift+Right move the current tab. The Meslo font is optional. The Brewfile installs it through the `font-meslo-lg-nerd-font` cask. Remove the `font-family` line to use Ghostty's default font.
 
 ## Herdr
 
-If you use Herdr for tabs and panes, install it with `brew install herdr` and enter the settings from [`config.toml`](herdr/config.toml) in `~/.config/herdr/config.toml`. Run `herdr config check` to validate the file. [Herdr setup](https://herdr.dev/tui/docs/install/)
+The Brewfile installs Herdr for tabs and panes. Enter the settings from [`config.toml`](herdr/config.toml) in `~/.config/herdr/config.toml`. Run `herdr config check` to validate the file. [Herdr setup](https://herdr.dev/tui/docs/install/)
 
 - Ctrl+Space is the prefix. After the prefix, `t` opens a tab, the arrow keys move between tabs, and `h` splits a pane horizontally. `w` opens a workspace, `s` picks one, and `[` and `]` move between workspaces.
 - After the prefix, `p` opens Go to, `b` edits scrollback, `e` toggles the sidebar, `r` reloads the config, and Shift+S opens settings.
@@ -52,10 +58,9 @@ Install IdeaVim from **Settings > Plugins** in your JetBrains IDE. Enter the set
 
 The [`nvim`](nvim) folder is the personal `nvim-lazy` config with the parts the client machine does not need taken out. Copy the whole folder, including `lazy-lock.json`, to `~/.config/nvim`.
 
-Install the tools the config builds and runs with. The Treesitter parsers and two plugins compile C code, so the Xcode command-line tools must be present. If `xcode-select -p` prints an error, run `xcode-select --install`. Mason installs the language servers with npm, so Node.js must be on your `PATH`.
+The Brewfile installs Neovim and the tools the config builds and runs with. Mason installs the language servers with npm, so Node.js must be on your `PATH`. The Treesitter parsers and two plugins compile C code, so the Xcode command-line tools must be present. If `xcode-select -p` prints an error, run `xcode-select --install`.
 
 ```sh
-brew install neovim ripgrep tree-sitter-cli node
 xcode-select -p
 ```
 

@@ -1,0 +1,19 @@
+# Command-line tools
+brew "fzf"
+brew "neovim"
+brew "ripgrep"
+
+# Language tooling
+brew "node"
+brew "tree-sitter-cli"
+
+# macOS applications and fonts
+cask "font-meslo-lg-nerd-font"
+cask "ghostty"
+
+# Shell
+brew "zsh-autosuggestions"
+brew "zsh-syntax-highlighting"
+
+# Terminal multiplexer
+brew "herdr"
