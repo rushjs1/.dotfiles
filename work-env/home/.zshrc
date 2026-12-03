@@ -17,7 +17,7 @@ HISTSIZE=2000
 SAVEHIST=1000
 setopt append_history hist_ignore_dups hist_verify
 
-autoload -Uz compinit && compinit
+autoload -Uz compinit && compinit -i
 bindkey '^[[A' history-search-backward
 bindkey '^[[B' history-search-forward
 if (( $+commands[fzf] )); then

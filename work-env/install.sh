@@ -15,7 +15,8 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 
 echo "Installing Homebrew packages"
-brew bundle --no-upgrade --file="$DOTFILES_DIR/Brewfile"
+bundle_failed=0
+brew bundle --no-upgrade --file="$DOTFILES_DIR/Brewfile" || bundle_failed=1
 
 # Apps write their own files into these folders: Herdr and VS Code logs and caches, and skills
 # that agents install. With real directories in place, Stow links only the files from this
@@ -40,5 +41,10 @@ done < <(find "$DOTFILES_DIR/home" \( -type f -o -type l \) -print0)
 
 echo "Linking config files"
 stow --dir="$DOTFILES_DIR" --target="$HOME" home
+
+if ((bundle_failed)); then
+  echo "Some Homebrew packages did not install. The settings are linked. Fix the errors above, then run this script again." >&2
+  exit 1
+fi
 
 echo "Completed"
