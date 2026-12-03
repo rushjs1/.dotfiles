@@ -48,10 +48,17 @@ local find_eslint_config = function(bufnr)
   })[1]
 end
 
--- ESLint resolves its config's imports from the working directory, so run it from the config's folder.
+-- Flat-config ESLint resolves the config's imports from the working directory, so it runs from the
+-- config's folder. Older configs cascade from the project root, where .eslintignore lives.
 local lint_from_config_dir = function(lint, bufnr)
   local config = find_eslint_config(bufnr)
-  lint.try_lint(nil, { cwd = config and vim.fs.dirname(config) })
+  local cwd = config and vim.fs.dirname(config)
+
+  if config and not vim.fs.basename(config):match("^eslint%.config%.") then
+    cwd = vim.fs.root(bufnr, ".git") or cwd
+  end
+
+  lint.try_lint(nil, { cwd = cwd })
 end
 
 local tryLint = function(lint, lint_augroup)

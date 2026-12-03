@@ -27,12 +27,6 @@ stow_home() {
   stow --dir="$DOTFILES_DIR" --target="$HOME" "$@" home
 }
 
-# Apps write their own files into these folders: Herdr and VS Code logs and caches, and skills
-# that agents install. With real directories in place, Stow links only the files from this
-# repository, so the rest stays out of it.
-mkdir -p "$HOME/.config/herdr" "$HOME/Library/Application Support/Code/User" \
-  "$HOME/.agents/skills" "$HOME/.claude/skills"
-
 # Stow won't replace anything it didn't create. Its dry run names each conflicting path, so move those
 # into a backup folder first. Links move as links, so the files they point to stay where they are.
 BACKUP_DIR="$HOME/.dotfiles-backups/$(date +%Y%m%d-%H%M%S)-$$"
@@ -45,6 +39,12 @@ while IFS= read -r relative; do
 done < <(stow_home --no 2>&1 | sed -n \
   -e 's/^  \* cannot stow .* over existing target \(.*\) since .*/\1/p' \
   -e 's/^  \* existing target is not owned by stow: //p')
+
+# Apps write their own files into these folders: Herdr and VS Code logs and caches, and skills
+# that agents install. With real directories in place, Stow links only the files from this
+# repository, so the rest stays out of it.
+mkdir -p "$HOME/.config/herdr" "$HOME/Library/Application Support/Code/User" \
+  "$HOME/.agents/skills" "$HOME/.claude/skills"
 
 echo "Linking config files"
 if ! stow_home; then
