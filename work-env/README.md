@@ -1,4 +1,4 @@
-# Work dotfiles
+# Environment Files
 
 Shell, terminal, and editor settings.
 
