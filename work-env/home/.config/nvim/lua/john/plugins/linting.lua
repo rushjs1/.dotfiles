@@ -62,7 +62,6 @@ local legacy_eslint_root = function(bufnr)
       return ignore_dir or dir
     end
   end
-  return ignore_dir
 end
 
 local lint_from_config_dir = function(lint, bufnr)
