@@ -11,7 +11,9 @@ git clone <repository-url> ~/.dotfiles
 ~/.dotfiles/install.sh
 ```
 
-The script installs everything in the [`Brewfile`](Brewfile), creates `~/.config/herdr`, and runs Stow. Remove a line from the Brewfile first to skip that package. The script is safe to run again after you change the Brewfile or add a file under `home`.
+The script installs everything in the [`Brewfile`](Brewfile), creates `~/.config/herdr`, and runs Stow. Remove a line from the Brewfile first to skip that package. The script is safe to run again after you change the Brewfile or add a file under `home`. It installs missing packages but leaves installed ones at their current version. Run `brew upgrade` when you want newer versions.
+
+Open Ghostty when the script finishes. Terminal windows that were already open keep their old shell settings.
 
 Stow never replaces an existing file. If `~/.zshrc` or another target already exists, Stow lists the conflict and links nothing. Move that file aside and run the script again.
 
@@ -38,6 +40,8 @@ Command+Shift+Left and Command+Shift+Right move the current tab. The prompt icon
 
 The Brewfile installs Herdr for tabs and panes. Stow links [`config.toml`](home/.config/herdr/config.toml) to `~/.config/herdr/config.toml`. Run `herdr config check` to validate the file. [Herdr setup](https://herdr.dev/tui/docs/install/)
 
+Homebrew has a prebuilt Herdr only for macOS 26 on Apple silicon. On other Macs, Homebrew downloads Rust and Zig and builds Herdr from source, which takes a while. Remove its Brewfile line to skip it.
+
 - Ctrl+Space is the prefix. After the prefix, `t` opens a tab, the arrow keys move between tabs, and `h` splits a pane horizontally. `w` opens a workspace, `s` picks one, and `[` and `]` move between workspaces.
 - After the prefix, `p` opens Go to, `b` edits scrollback, `e` toggles the sidebar, `r` reloads the config, and Shift+S opens settings.
 - The config keeps the custom palette, 32-column sidebar, and top-right position for in-app toasts. It skips first-run setup, starts new panes in Zsh, and turns off saving pane screen history across restarts.
@@ -54,9 +58,9 @@ Install IdeaVim from **Settings > Plugins** in your JetBrains IDE. Stow links [`
 
 The [`nvim`](home/.config/nvim) folder is the personal `nvim-lazy` config with the parts the client machine does not need taken out. Stow links the whole folder to `~/.config/nvim`.
 
-The Brewfile installs Neovim and the tools the config builds and runs with. Mason installs the language servers with npm, so Node.js must be on your `PATH`.
+The Brewfile installs Neovim and the tools the config builds and runs with. Mason installs `ts_ls` and `emmet_ls` with npm, so Node.js must be on your `PATH`. It downloads `lua_ls` from the project's GitHub releases.
 
-On first launch, lazy.nvim clones each plugin from GitHub at the commit in `lazy-lock.json` and compiles the Treesitter parsers. Mason then installs `ts_ls`, `lua_ls`, and `emmet_ls` in the background. Run `:Mason` to watch the progress, then reopen the file so the servers attach. lazy.nvim installs itself from its latest stable release, so its own line in `lazy-lock.json` changes after the first launch. That is expected.
+For the first launch, run `nvim` without a file. lazy.nvim clones each plugin from GitHub at the commit in `lazy-lock.json` and compiles the Treesitter parsers. Mason then installs `ts_ls`, `lua_ls`, and `emmet_ls` in the background. Run `:Mason` and wait until all three show as installed, then quit and reopen Neovim. A file opened during that first launch has no syntax highlighting or language server until you reopen it. lazy.nvim installs itself from its latest stable release, so its own line in `lazy-lock.json` changes after the first launch. That is expected.
 
 Install the linter and the Lua formatter once with Mason. The linter runs only in projects that have an ESLint config. Prettier comes from the project's own `node_modules`, so files are formatted with the version and settings the project uses.
 

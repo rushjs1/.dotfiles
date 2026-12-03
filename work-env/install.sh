@@ -15,7 +15,7 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 
 echo "Installing Homebrew packages"
-brew bundle --file="$DOTFILES_DIR/Brewfile"
+brew bundle --no-upgrade --file="$DOTFILES_DIR/Brewfile"
 
 # Herdr writes its logs and session files next to its config. With this real directory in
 # place, Stow links only config.toml, so those files stay out of the repository.

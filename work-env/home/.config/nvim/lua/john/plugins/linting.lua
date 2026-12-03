@@ -2,6 +2,9 @@ local eslint_config_files = {
   "eslint.config.js",
   "eslint.config.mjs",
   "eslint.config.cjs",
+  "eslint.config.ts",
+  "eslint.config.mts",
+  "eslint.config.cts",
   ".eslintrc",
   ".eslintrc.js",
   ".eslintrc.cjs",
@@ -15,7 +18,6 @@ local eslint_filetypes = {
   javascriptreact = true,
   typescript = true,
   typescriptreact = true,
-  vue = true,
   svelte = true,
 }
 
@@ -55,7 +57,6 @@ return {
       typescript = { "eslint_d" },
       javascriptreact = { "eslint_d" },
       typescriptreact = { "eslint_d" },
-      vue = { "eslint_d" },
       svelte = { "eslint_d" },
     }
 
