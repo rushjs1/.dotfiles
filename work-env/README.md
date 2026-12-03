@@ -1,46 +1,42 @@
 # Work environment
 
-Use these files as a reference when entering settings on the work machine.
+Zsh, Ghostty, Herdr, IdeaVim, and Neovim settings for a Mac. The [`home`](home) folder mirrors your home directory. [GNU Stow](https://www.gnu.org/software/stow/) links each file in it to the same path under `~`.
 
-## Homebrew packages
+## Setup
 
-The [`Brewfile`](Brewfile) lists every tool this setup uses. From this folder, install them all with one command. Remove a line first to skip that package.
+Install Homebrew from [brew.sh](https://brew.sh). Its installer also installs the Xcode command-line tools, which provide Git and the C compiler that Neovim's plugins build with. Then clone this repository and run the install script.
 
 ```sh
-brew bundle --file=Brewfile
+git clone <repository-url> ~/.dotfiles
+~/.dotfiles/install.sh
 ```
 
-It installs fzf, ripgrep, the two Zsh plugins, Neovim, Node.js, the tree-sitter CLI, Herdr, Ghostty, and the Meslo Nerd Font.
+The script installs everything in the [`Brewfile`](Brewfile), creates `~/.config/herdr`, and runs Stow. Remove a line from the Brewfile first to skip that package. The script is safe to run again after you change the Brewfile or add a file under `home`.
+
+Stow never replaces an existing file. If `~/.zshrc` or another target already exists, Stow lists the conflict and links nothing. Move that file aside and run the script again.
+
+Each linked path points back into this repository. `~/.config/nvim` is a link to the whole `nvim` folder, so edits made on the machine, including lock file updates, show up in `git status`. `~/.config/herdr` stays a real folder because Herdr writes its logs and session files there. Only `config.toml` inside it is a link.
 
 ## Zsh
 
-Use [`.zshrc`](zsh/.zshrc) in your home directory, or under `ZDOTDIR` if set. If an existing startup file already calls `compinit`, keep one call.
+Stow links [`.zshrc`](home/.zshrc) to `~/.zshrc` and [`theme.zsh`](home/.config/zsh/theme.zsh) to `~/.config/zsh/theme.zsh`.
 
 - The first block runs Homebrew's `shellenv` from the Apple silicon path (`/opt/homebrew`) or the Intel path (`/usr/local`). The next block adds your local bin directory when it exists and keeps `PATH` entries unique.
-- The prompt shows the current directory. Zsh keeps up to 2,000 history entries in memory and saves up to 1,000. The arrow keys search history using what you've typed. With fzf installed, Ctrl+R opens fuzzy history search.
+- `.zshrc` loads `theme.zsh` for the prompt. The left side shows the directory and the Git branch with counts for commits ahead and behind and for conflicted, staged, unstaged, and untracked files. The right side shows the last exit status, which Node.js is active, and a clock. Homebrew's Node.js shows as `system`. Set `ZSH_THEME_PLAIN=1` above the `source` line to use standard characters instead of Nerd Font icons.
+- Zsh keeps up to 2,000 history entries in memory and saves up to 1,000. The arrow keys search history using what you've typed. With fzf installed, Ctrl+R opens fuzzy history search.
 - The final block loads autosuggestions and syntax highlighting from Homebrew when they are installed.
-
-To try the optional Zsh theme, run `zsh -f` from the repository root. At the new prompt, source the theme.
-
-```zsh
-source ./work-env/zsh/theme.zsh
-```
-
-The clean shell skips your startup settings, including inline suggestions. Type `exit` to return to your usual shell.
-
-To use the theme at startup, copy [`theme.zsh`](zsh/theme.zsh) next to `.zshrc`. Add `source "${ZDOTDIR:-$HOME}/theme.zsh"` after the `PROMPT` assignment. Set `ZSH_THEME_PLAIN=1` before sourcing the file to use standard characters.
 
 The Zsh integration requires fzf 0.48 or newer. Neovim uses ripgrep for project search.
 
 ## Ghostty
 
-Open the active config with `ghostty +edit-config` and enter the settings in [`config`](ghostty/config). It carries over the color palette, the solid block cursor, and the window padding.
+Stow links [`config`](home/.config/ghostty/config) to `~/.config/ghostty/config`. It carries over the color palette, the solid block cursor, and the window padding.
 
-Command+Shift+Left and Command+Shift+Right move the current tab. The Meslo font is optional. The Brewfile installs it through the `font-meslo-lg-nerd-font` cask. Remove the `font-family` line to use Ghostty's default font.
+Command+Shift+Left and Command+Shift+Right move the current tab. The prompt icons need the Meslo Nerd Font, which the Brewfile installs through the `font-meslo-lg-nerd-font` cask. To use Ghostty's default font, remove the `font-family` line and set `ZSH_THEME_PLAIN=1`.
 
 ## Herdr
 
-The Brewfile installs Herdr for tabs and panes. Enter the settings from [`config.toml`](herdr/config.toml) in `~/.config/herdr/config.toml`. Run `herdr config check` to validate the file. [Herdr setup](https://herdr.dev/tui/docs/install/)
+The Brewfile installs Herdr for tabs and panes. Stow links [`config.toml`](home/.config/herdr/config.toml) to `~/.config/herdr/config.toml`. Run `herdr config check` to validate the file. [Herdr setup](https://herdr.dev/tui/docs/install/)
 
 - Ctrl+Space is the prefix. After the prefix, `t` opens a tab, the arrow keys move between tabs, and `h` splits a pane horizontally. `w` opens a workspace, `s` picks one, and `[` and `]` move between workspaces.
 - After the prefix, `p` opens Go to, `b` edits scrollback, `e` toggles the sidebar, `r` reloads the config, and Shift+S opens settings.
@@ -48,7 +44,7 @@ The Brewfile installs Herdr for tabs and panes. Enter the settings from [`config
 
 ## IdeaVim
 
-Install IdeaVim from **Settings > Plugins** in your JetBrains IDE. Enter the settings from [`.ideavimrc`](ideavim/.ideavimrc) in `~/.ideavimrc`. [JetBrains IdeaVim setup](https://github.com/JetBrains/ideavim#setup)
+Install IdeaVim from **Settings > Plugins** in your JetBrains IDE. Stow links [`.ideavimrc`](home/.ideavimrc) to `~/.ideavimrc`. [JetBrains IdeaVim setup](https://github.com/JetBrains/ideavim#setup)
 
 - The current line shows its number and surrounding lines show relative distances. `scrolloff=8` keeps eight lines of context when possible. Yanks and pastes use the system clipboard.
 - `jk` exits insert mode. In normal mode, `J` and `K` scroll half a page and center the cursor, `G` jumps to the last line and centers it, and `E` starts inserting after the end of the word. Space is the leader key. `Space p` opens Go to File and `Space w` saves the current document.
@@ -56,13 +52,9 @@ Install IdeaVim from **Settings > Plugins** in your JetBrains IDE. Enter the set
 
 ## Neovim
 
-The [`nvim`](nvim) folder is the personal `nvim-lazy` config with the parts the client machine does not need taken out. Copy the whole folder, including `lazy-lock.json`, to `~/.config/nvim`.
+The [`nvim`](home/.config/nvim) folder is the personal `nvim-lazy` config with the parts the client machine does not need taken out. Stow links the whole folder to `~/.config/nvim`.
 
-The Brewfile installs Neovim and the tools the config builds and runs with. Mason installs the language servers with npm, so Node.js must be on your `PATH`. The Treesitter parsers and two plugins compile C code, so the Xcode command-line tools must be present. If `xcode-select -p` prints an error, run `xcode-select --install`.
-
-```sh
-xcode-select -p
-```
+The Brewfile installs Neovim and the tools the config builds and runs with. Mason installs the language servers with npm, so Node.js must be on your `PATH`.
 
 On first launch, lazy.nvim clones each plugin from GitHub at the commit in `lazy-lock.json` and compiles the Treesitter parsers. Mason then installs `ts_ls`, `lua_ls`, and `emmet_ls` in the background. Run `:Mason` to watch the progress, then reopen the file so the servers attach. lazy.nvim installs itself from its latest stable release, so its own line in `lazy-lock.json` changes after the first launch. That is expected.
 

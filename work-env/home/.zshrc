@@ -7,7 +7,7 @@ fi
 typeset -U path PATH
 [[ -d "$HOME/.local/bin" ]] && path=("$HOME/.local/bin" "${path[@]}")
 
-PROMPT='%F{cyan}%~%f %# '
+source "$HOME/.config/zsh/theme.zsh"
 HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history
 HISTSIZE=2000
 SAVEHIST=1000
