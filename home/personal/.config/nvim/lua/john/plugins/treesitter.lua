@@ -50,7 +50,7 @@ return {
   lazy = false,
   build = function()
     if vim.fn.executable("tree-sitter") ~= 1 then
-      error("nvim-treesitter requires the tree-sitter CLI; run `brew bundle --file=~/.dotfiles/Brewfile`")
+      error("nvim-treesitter requires the tree-sitter CLI. On macOS, run `brew install tree-sitter-cli`.")
     end
 
     register_blade_parser()

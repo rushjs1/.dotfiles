@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Check platform support before creating symlinks or installing anything.
 INSTALL_OS="$(uname -s)"
 
 case "$INSTALL_OS" in
@@ -23,82 +22,13 @@ case "$INSTALL_OS" in
 esac
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BACKUP_DIR="$HOME/.dotfiles-backups/$(date +%Y%m%d-%H%M%S)"
-
-link_dotfile() {
-  local source="$1"
-  local target="$2"
-
-  mkdir -p "$(dirname "$target")"
-
-  if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
-    printf 'Already linked: %s\n' "$target"
-    return 0
-  fi
-
-  if [[ -e "$target" || -L "$target" ]]; then
-    local relative_target="${target#"$HOME"/}"
-    local backup_target="$BACKUP_DIR/$relative_target"
-
-    mkdir -p "$(dirname "$backup_target")"
-    mv "$target" "$backup_target"
-    printf 'Backed up: %s -> %s\n' "$target" "$backup_target"
-  fi
-
-  ln -s "$source" "$target"
-  printf 'Linked: %s -> %s\n' "$target" "$source"
-}
-
-ensure_real_directory() {
-  local target="$1"
-
-  if [[ -d "$target" && ! -L "$target" ]]; then
-    return 0
-  fi
-
-  if [[ -e "$target" || -L "$target" ]]; then
-    local relative_target="${target#"$HOME"/}"
-    local backup_target="$BACKUP_DIR/$relative_target"
-
-    mkdir -p "$(dirname "$backup_target")"
-    mv "$target" "$backup_target"
-    printf 'Backed up: %s -> %s\n' "$target" "$backup_target"
-  fi
-
-  mkdir -p "$target"
-  printf 'Created directory: %s\n' "$target"
-}
-
-echo "Creating symlinks"
-
-link_dotfile "$DOTFILES_DIR/.ideavimrc" "$HOME/.ideavimrc"
-link_dotfile "$DOTFILES_DIR/.gitconfig" "$HOME/.gitconfig"
-link_dotfile "$DOTFILES_DIR/ghostty/config" "$HOME/.config/ghostty/config"
-link_dotfile "$DOTFILES_DIR/herdr/config.toml" "$HOME/.config/herdr/config.toml"
-link_dotfile "$DOTFILES_DIR/nvim-lazy" "$HOME/.config/nvim"
-link_dotfile "$DOTFILES_DIR/.zshrc" "$HOME/.zshrc"
-link_dotfile "$DOTFILES_DIR/.wezterm.lua" "$HOME/.wezterm.lua"
-
-ensure_real_directory "$HOME/.agents/skills"
-ensure_real_directory "$HOME/.claude/skills"
-ensure_real_directory "$HOME/.pi/agent/skills"
-
-for skill_file in "$DOTFILES_DIR"/skills/*/SKILL.md; do
-  skill_dir="$(dirname "$skill_file")"
-  skill_name="$(basename "$skill_dir")"
-
-  link_dotfile "$skill_dir" "$HOME/.agents/skills/$skill_name"
-  link_dotfile "$skill_dir" "$HOME/.claude/skills/$skill_name"
-  link_dotfile "$skill_dir" "$HOME/.pi/agent/skills/$skill_name"
-done
 
 if [[ "$INSTALL_OS" == "Linux" ]]; then
-  link_dotfile "$DOTFILES_DIR/omarchy/shell.json" "$HOME/.config/omarchy/shell.json"
-  link_dotfile "$DOTFILES_DIR/hypr/bindings.lua" "$HOME/.config/hypr/bindings.lua"
-  link_dotfile "$DOTFILES_DIR/hypr/input.lua" "$HOME/.config/hypr/input.lua"
-  link_dotfile "$DOTFILES_DIR/ghostty/config.linux" "$HOME/.config/ghostty/config.linux"
-  link_dotfile "$DOTFILES_DIR/zsh/config.linux" "$HOME/.config/zsh/config.linux"
-  link_dotfile "$DOTFILES_DIR/assets/mesloNerdFont.ttf" "$HOME/.local/share/fonts/dotfiles-meslo.ttf"
+  if ! command -v stow >/dev/null 2>&1; then
+    omarchy pkg add stow
+  fi
+
+  "$DOTFILES_DIR/dot/bin/dot" stow omarchy
 
   fc-cache "$HOME/.local/share/fonts"
 
@@ -125,8 +55,14 @@ elif [[ -x "/usr/local/bin/brew" ]]; then
   eval "$(/usr/local/bin/brew shellenv)"
 fi
 
+if ! command -v stow >/dev/null 2>&1; then
+  brew install stow
+fi
+
+"$DOTFILES_DIR/dot/bin/dot" stow personal
+
 echo "Installing Homebrew packages"
-brew bundle --file="$DOTFILES_DIR/Brewfile"
+brew bundle --file="$DOTFILES_DIR/packages/Brewfile"
 
 export NVM_DIR="$HOME/.nvm"
 NVM_VERSION="v0.40.4"

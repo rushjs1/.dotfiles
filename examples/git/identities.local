@@ -1,0 +1,4 @@
+[includeIf "gitdir:~/Code/personal/"]
+	path = personal.inc
+[includeIf "gitdir:~/Code/work/"]
+	path = work.inc

@@ -3,6 +3,7 @@ brew "fzf"
 brew "gh"
 brew "neovim"
 brew "ripgrep"
+brew "stow"
 
 # Language tooling
 brew "composer"
