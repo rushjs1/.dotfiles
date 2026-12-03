@@ -1,6 +1,9 @@
 # Command-line tools
+brew "colima"
 brew "fzf"
 brew "gh"
+brew "lazydocker"
+brew "lazygit"
 brew "neovim"
 brew "ripgrep"
 brew "stow"
