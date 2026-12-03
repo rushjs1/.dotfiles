@@ -6,7 +6,7 @@ brew "stow"
 
 # Language tooling
 brew "eslint_d"
-brew "node"
+brew "fnm"
 brew "stylua"
 brew "tree-sitter-cli"
 
