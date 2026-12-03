@@ -17,9 +17,10 @@ fi
 echo "Installing Homebrew packages"
 brew bundle --no-upgrade --file="$DOTFILES_DIR/Brewfile"
 
-# Herdr writes its logs and session files next to its config. With this real directory in
-# place, Stow links only config.toml, so those files stay out of the repository.
-mkdir -p "$HOME/.config/herdr"
+# Herdr and VS Code write logs, caches, and session files next to their settings. With these
+# real directories in place, Stow links only the settings file, so those files stay out of the
+# repository.
+mkdir -p "$HOME/.config/herdr" "$HOME/Library/Application Support/Code/User"
 
 echo "Linking config files"
 stow --dir="$DOTFILES_DIR" --target="$HOME" home
