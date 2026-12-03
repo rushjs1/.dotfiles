@@ -21,11 +21,28 @@ local eslint_filetypes = {
   svelte = true,
 }
 
+-- Older projects, such as create-react-app ones, keep their ESLint settings in package.json.
+local is_eslint_config = function(name, path)
+  if vim.tbl_contains(eslint_config_files, name) then
+    return true
+  end
+
+  if name ~= "package.json" then
+    return false
+  end
+
+  -- An upward search passes the folder being searched; a downward one passes the item itself.
+  local file = vim.fs.basename(path) == name and path or vim.fs.joinpath(path, name)
+  local read_ok, lines = pcall(vim.fn.readfile, file)
+  local ok, manifest = pcall(vim.json.decode, read_ok and table.concat(lines, "\n") or "")
+  return ok and type(manifest) == "table" and manifest.eslintConfig ~= nil
+end
+
 local find_eslint_config = function(bufnr)
   local filename = vim.api.nvim_buf_get_name(bufnr)
   local start_dir = filename ~= "" and vim.fs.dirname(filename) or vim.fn.getcwd()
 
-  return vim.fs.find(eslint_config_files, {
+  return vim.fs.find(is_eslint_config, {
     path = start_dir,
     upward = true,
   })[1]
