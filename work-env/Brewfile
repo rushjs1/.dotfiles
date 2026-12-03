@@ -1,8 +1,15 @@
 # Command-line tools
 brew "fzf"
+brew "lazygit"
 brew "neovim"
 brew "ripgrep"
 brew "stow"
+
+# Containers
+# The docker formula is only the command-line tool. Docker Desktop is the cask, which the client blocks.
+brew "colima"
+brew "docker"
+brew "lazydocker"
 
 # Language tooling
 brew "eslint_d"
