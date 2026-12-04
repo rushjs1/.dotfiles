@@ -1,6 +1,6 @@
 # Dotfiles
 
-GNU Stow links files from `home/` into a home directory. `dot/bin/dot` selects the Stow packages. `packages/Brewfile` lists the existing personal macOS dependencies. This layout follows [Dillon Mulroy's dotfiles](https://github.com/dmmulroy/.dotfiles).
+GNU Stow links files from `home/` into a home directory. `dot/bin/dot` selects the Stow packages. `packages/Brewfile` lists the existing personal macOS dependencies.
 
 ## Profiles
 
