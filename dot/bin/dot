@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage='Usage: dot {plan|stow|unstow} {personal|work|omarchy} [target]'
+if [[ "${1:-}" == help || "${1:-}" == --help || "${1:-}" == -h ]]; then
+  printf '%s\n' "$usage"
+  exit 0
+fi
+
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+  printf '%s\n' "$usage" >&2
+  exit 2
+fi
+
+case "$1" in
+  plan) action=(--simulate --verbose --stow) ;;
+  stow) action=(--stow) ;;
+  unstow) action=(--delete) ;;
+  *) printf '%s\n' "$usage" >&2; exit 2 ;;
+esac
+
+case "$2" in
+  personal) packages=(common personal) ;;
+  work) packages=(common) ;;
+  omarchy) packages=(common personal omarchy) ;;
+  *) printf 'Unknown profile: %s\n' "$2" >&2; exit 2 ;;
+esac
+
+target="${3-$HOME}"
+if [[ ! -d "$target" ]]; then
+  printf 'Target must be an existing directory: %s\n' "$target" >&2
+  exit 2
+fi
+
+if ! command -v stow >/dev/null 2>&1; then
+  printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
+  exit 1
+fi
+
+repo_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+exec stow --dir="$repo_dir/home" --target="$target" --no-folding "${action[@]}" "${packages[@]}"

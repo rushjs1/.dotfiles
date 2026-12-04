@@ -3,3 +3,4 @@
 
 [include]
 	path = ~/.gitconfig.work.local
+	path = ~/.config/git/identities.local

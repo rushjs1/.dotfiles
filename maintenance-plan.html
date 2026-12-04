@@ -396,7 +396,7 @@
           <p class="lede">
             A preserved record of the original repository review, the changes completed together,
             the current stopping point, and the remaining work for the active
-            <code>nvim-lazy</code> configuration.
+            <code>home/personal/.config/nvim</code> configuration.
           </p>
         </div>
 
@@ -415,7 +415,7 @@
           </div>
           <div class="summary-item">
             <p class="summary-label">Canonical config</p>
-            <p class="summary-value">nvim-lazy</p>
+            <p class="summary-value">home/personal/.config/nvim</p>
           </div>
         </div>
       </header>
@@ -495,7 +495,7 @@
               <input class="task-check" type="checkbox" aria-label="Mark Zsh dependency work complete" checked />
               <div class="task-body">
                 <div class="task-topline"><h3>Declare and guard Zsh dependencies</h3><span class="badge badge-complete">Complete</span></div>
-                <p>Powerlevel10k, autosuggestions, and syntax highlighting are declared in the Brewfile. Homebrew paths are portable, optional files are guarded, the theme precedes its configuration, and syntax highlighting loads last.</p>
+                <p>The shared Zsh prompt lives in the repository. The Brewfile declares autosuggestions and syntax highlighting, which loads after the prompt. Homebrew paths are portable and optional files are guarded.</p>
                 <div class="references"><a href="Brewfile">Brewfile</a><a href=".zshrc">.zshrc</a></div>
               </div>
             </li>
@@ -523,7 +523,7 @@
               <div class="task-body">
                 <div class="task-topline"><h3>Make personal Neovim plugins portable</h3><span class="badge badge-complete">Complete</span></div>
                 <p>Plugin specs now identify their GitHub repositories. lazy.nvim prefers local projects under <code>~/plugins</code> for <code>rushjs1</code> and falls back to GitHub on fresh machines. Obsolete commented specs were removed.</p>
-                <div class="references"><a href="nvim-lazy/lua/john/lazy.lua">lazy.lua</a><a href="nvim-lazy/lua/john/plugins/clock.lua">clock.lua</a><a href="nvim-lazy/lua/john/plugins/nuxt-goto.lua">nuxt-goto.lua</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/lazy.lua">lazy.lua</a><a href="home/personal/.config/nvim/lua/john/plugins/clock.lua">clock.lua</a><a href="home/personal/.config/nvim/lua/john/plugins/nuxt-goto.lua">nuxt-goto.lua</a></div>
               </div>
             </li>
           </ol>
@@ -541,9 +541,9 @@
               <div class="task-body">
                 <div class="task-topline"><h3>Fix the missing INFO diagnostic icon</h3><span class="badge badge-next">Current</span></div>
                 <p>The diagnostic sign table uses <code>vim.diagnostic.severity.HINT</code> twice. Change the second key to <code>vim.diagnostic.severity.INFO</code>; Lua currently overwrites the hint icon and leaves INFO unconfigured.</p>
-                <div class="references"><a href="nvim-lazy/lua/john/plugins/lsp/lspconfig.lua">lspconfig.lua</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/plugins/lsp/lspconfig.lua">lspconfig.lua</a></div>
                 <pre class="command-block"><code>nvim --headless -u NONE -i NONE \
-  +"lua assert(loadfile('nvim-lazy/lua/john/plugins/lsp/lspconfig.lua'))" \
+  +"lua assert(loadfile('home/personal/.config/nvim/lua/john/plugins/lsp/lspconfig.lua'))" \
   +qa</code></pre>
               </div>
             </li>
@@ -562,7 +562,7 @@
               <div class="task-body">
                 <div class="task-topline"><h3>Consolidate duplicate <code>ts_ls</code> configuration</h3><span class="badge badge-open">High</span></div>
                 <p>The TypeScript server and Vue plugin are configured in both the main LSP plugin and <code>after/lsp/ts_ls.lua</code>. Choose one source of truth so filetypes and plugin paths cannot drift.</p>
-                <div class="references"><a href="nvim-lazy/lua/john/plugins/lsp/lspconfig.lua">lspconfig.lua</a><a href="nvim-lazy/after/lsp/ts_ls.lua">after/lsp/ts_ls.lua</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/plugins/lsp/lspconfig.lua">lspconfig.lua</a><a href="home/personal/.config/nvim/after/lsp/ts_ls.lua">after/lsp/ts_ls.lua</a></div>
               </div>
             </li>
 
@@ -576,7 +576,7 @@
                   <li>Retain support for legacy <code>.eslintrc.*</code> files where useful.</li>
                   <li>Run the decision per buffer or lint event.</li>
                 </ul>
-                <div class="references"><a href="nvim-lazy/lua/john/plugins/linting.lua">linting.lua</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/plugins/linting.lua">linting.lua</a></div>
               </div>
             </li>
 
@@ -585,7 +585,7 @@
               <div class="task-body">
                 <div class="task-topline"><h3>Fix the undefined lualine color</h3><span class="badge badge-open">High</span></div>
                 <p>The theme references <code>colors.semilightgray</code>, but that key is not defined. Define it intentionally or replace it with an existing neutral such as <code>colors.fg</code>.</p>
-                <div class="references"><a href="nvim-lazy/lua/john/plugins/lualine.lua">lualine.lua</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/plugins/lualine.lua">lualine.lua</a></div>
               </div>
             </li>
 
@@ -594,7 +594,7 @@
               <div class="task-body">
                 <div class="task-topline"><h3>Update Conform's LSP fallback option</h3><span class="badge badge-open">Medium</span></div>
                 <p>Replace the older <code>lsp_fallback = true</code> fields with the current <code>lsp_format = "fallback"</code> API in both formatting paths, then verify format-on-save behavior.</p>
-                <div class="references"><a href="nvim-lazy/lua/john/plugins/formatting.lua">formatting.lua</a><a href="https://github.com/stevearc/conform.nvim">Conform documentation</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/plugins/formatting.lua">formatting.lua</a><a href="https://github.com/stevearc/conform.nvim">Conform documentation</a></div>
               </div>
             </li>
 
@@ -608,7 +608,7 @@
                   <li>Check whether Conform has first-class support or whether a custom formatter entry is needed.</li>
                   <li>Decide whether Oxlint should replace <code>eslint_d</code>, run alongside it, or stay project-local for now.</li>
                 </ul>
-                <div class="references"><a href="nvim-lazy/lua/john/plugins/formatting.lua">formatting.lua</a><a href="nvim-lazy/lua/john/plugins/linting.lua">linting.lua</a><a href="https://oxc.rs/">Oxc documentation</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/plugins/formatting.lua">formatting.lua</a><a href="home/personal/.config/nvim/lua/john/plugins/linting.lua">linting.lua</a><a href="https://oxc.rs/">Oxc documentation</a></div>
               </div>
             </li>
 
@@ -617,7 +617,7 @@
               <div class="task-body">
                 <div class="task-topline"><h3>Clarify disabled plugin stubs</h3><span class="badge badge-open">Medium</span></div>
                 <p><code>bufferline.lua</code>, <code>dressing.lua</code>, and <code>indent-blankline.lua</code> return empty specs. Delete them, move them to a non-imported archive, or keep explicit disabled specs with a short reason.</p>
-                <div class="references"><a href="nvim-lazy/lua/john/plugins/bufferline.lua">bufferline.lua</a><a href="nvim-lazy/lua/john/plugins/dressing.lua">dressing.lua</a><a href="nvim-lazy/lua/john/plugins/indent-blankline.lua">indent-blankline.lua</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/plugins/bufferline.lua">bufferline.lua</a><a href="home/personal/.config/nvim/lua/john/plugins/dressing.lua">dressing.lua</a><a href="home/personal/.config/nvim/lua/john/plugins/indent-blankline.lua">indent-blankline.lua</a></div>
               </div>
             </li>
 
@@ -626,7 +626,7 @@
               <div class="task-body">
                 <div class="task-topline"><h3>Reduce LSP configuration concentration</h3><span class="badge badge-open">Medium</span></div>
                 <p>The main LSP module is about 179 lines and owns mappings, diagnostics, server paths, capabilities, and server definitions. After correctness fixes, consider extracting server tables or a mapping helper only where it removes real complexity.</p>
-                <div class="references"><a href="nvim-lazy/lua/john/plugins/lsp/lspconfig.lua">lspconfig.lua</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/plugins/lsp/lspconfig.lua">lspconfig.lua</a></div>
               </div>
             </li>
 
@@ -657,7 +657,7 @@
               <input class="task-check" type="checkbox" aria-label="Mark repository documentation complete" />
               <div class="task-body">
                 <div class="task-topline"><h3>Add repository documentation and checks</h3><span class="badge badge-open">Medium</span></div>
-                <p>Add a concise README that names <code>nvim-lazy</code> as canonical, explains installation and backups, and records validation commands. Optionally add a Makefile or justfile for shell syntax, Lua formatting, and headless Neovim checks.</p>
+                <p>Add a concise README that names <code>home/personal/.config/nvim</code> as canonical, explains installation and backups, and records validation commands. Optionally add a Makefile or justfile for shell syntax, Lua formatting, and headless Neovim checks.</p>
               </div>
             </li>
 
@@ -666,7 +666,7 @@
               <div class="task-body">
                 <div class="task-topline"><h3>Decide whether the global <code>P</code> helper is intentional</h3><span class="badge badge-open">Low</span></div>
                 <p>The globals module creates a global debugging helper. Keep and document it if it is part of your workflow; otherwise expose it from a utility module to reduce global namespace state.</p>
-                <div class="references"><a href="nvim-lazy/lua/john/utils/globals.lua">globals.lua</a></div>
+                <div class="references"><a href="home/personal/.config/nvim/lua/john/utils/globals.lua">globals.lua</a></div>
               </div>
             </li>
 

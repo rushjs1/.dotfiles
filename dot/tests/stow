@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+dot="$repo_dir/dot/bin/dot"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-stow.XXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+export HOME="$scratch"
+cd -- "$scratch"
+
+for profile in personal work omarchy; do
+  target="$scratch/$profile home"
+  mkdir "$target"
+  "$dot" plan "$profile" "$target" > "$scratch/$profile.plan" 2>&1
+  grep -qF 'LINK: .zshrc' "$scratch/$profile.plan"
+  [[ -z "$(ls -A "$target")" ]]
+
+  "$dot" stow "$profile" "$target"
+  "$dot" stow "$profile" "$target"
+  for path in .gitconfig .zshrc .ideavimrc .wezterm.lua .config/ghostty/config \
+    .config/herdr/config.toml .config/zsh/theme.zsh; do
+    [[ -L "$target/$path" ]]
+    cmp "$repo_dir/home/common/$path" "$target/$path"
+  done
+  [[ ! -L "$target/.config" ]]
+
+  if [[ "$profile" == work ]]; then
+    [[ ! -e "$target/.config/nvim" && ! -e "$target/.agents" && ! -e "$target/.claude" && ! -e "$target/.pi" ]]
+  else
+    [[ -L "$target/.config/nvim/init.lua" && -L "$target/.config/nvim/lazy-lock.json" ]]
+    for skill in "$repo_dir"/home/personal/.agents/skills/*/SKILL.md; do
+      skill_dir="${skill%/SKILL.md}"
+      for directory in .agents/skills .claude/skills .pi/agent/skills; do
+        [[ -d "$target/$directory" && ! -L "$target/$directory" ]]
+        cmp "$skill" "$target/$directory/${skill_dir##*/}/SKILL.md"
+      done
+    done
+  fi
+
+  for path in .config/hypr/bindings.lua .config/hypr/input.lua .config/omarchy/shell.json \
+    .config/zsh/config.linux .config/ghostty/config.linux .local/share/fonts/dotfiles-meslo.ttf; do
+    if [[ "$profile" == omarchy ]]; then
+      [[ -L "$target/$path" ]]
+      cmp "$repo_dir/home/omarchy/$path" "$target/$path"
+    else
+      [[ ! -e "$target/$path" && ! -L "$target/$path" ]]
+    fi
+  done
+
+  printf 'keep me\n' > "$target/.config/unmanaged"
+  "$dot" unstow "$profile" "$target"
+  [[ -z "$(find "$target" -type l -print)" ]]
+  [[ "$(cat "$target/.config/unmanaged")" == 'keep me' ]]
+  printf 'Passed %s profile\n' "$profile"
+done
+
+target="$scratch/conflicts"
+mkdir -p "$target/.config/omarchy"
+printf 'existing config\n' > "$target/.config/omarchy/shell.json"
+if "$dot" stow omarchy "$target" > "$scratch/conflict.log" 2>&1; then
+  printf 'Expected Stow to reject an existing regular file.\n' >&2
+  exit 1
+fi
+[[ "$(cat "$target/.config/omarchy/shell.json")" == 'existing config' ]]
+[[ -z "$(find "$target" -type l -print)" ]]
+printf 'existing shell\n' > "$scratch/old.zshrc"
+ln -s "$scratch/old.zshrc" "$target/.zshrc"
+if "$dot" stow work "$target" > "$scratch/conflict.log" 2>&1; then
+  printf 'Expected Stow to reject a symlink from the old installer.\n' >&2
+  exit 1
+fi
+[[ "$(readlink "$target/.zshrc")" == "$scratch/old.zshrc" ]]
+[[ ! -e "$target/.gitconfig" && ! -L "$target/.gitconfig" ]]
+printf 'Passed conflict checks\n'
+
+export HOME="$scratch/identities"
+export XDG_CONFIG_HOME="$HOME/.config"
+export GIT_CONFIG_NOSYSTEM=1
+unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+mkdir -p "$XDG_CONFIG_HOME/git"
+"$dot" stow work "$HOME"
+git config --file "$XDG_CONFIG_HOME/git/config" user.name 'Default identity'
+git config --file "$XDG_CONFIG_HOME/git/config" user.email default@example.test
+git config --file "$HOME/.gitconfig.work.local" color.ui never
+cp "$repo_dir/examples/git/identities.local" "$XDG_CONFIG_HOME/git/identities.local"
+git config --file "$XDG_CONFIG_HOME/git/personal.inc" user.name 'Personal identity'
+git config --file "$XDG_CONFIG_HOME/git/personal.inc" user.email personal@example.test
+git config --file "$XDG_CONFIG_HOME/git/work.inc" user.name 'Work identity'
+git config --file "$XDG_CONFIG_HOME/git/work.inc" user.email work@example.test
+
+for profile in personal work other; do
+  repo="$HOME/Code/$profile/project"
+  git init -q "$repo"
+  case "$profile" in
+    personal) name='Personal identity'; email=personal@example.test ;;
+    work) name='Work identity'; email=work@example.test ;;
+    other) name='Default identity'; email=default@example.test ;;
+  esac
+  [[ "$(git -C "$repo" config --get user.name)" == "$name" ]]
+  [[ "$(git -C "$repo" config --get user.email)" == "$email" ]]
+  [[ "$(git -C "$repo" config --get core.editor)" == nvim ]]
+  [[ "$(git -C "$repo" config --get color.ui)" == never ]]
+done
+printf 'Passed Git identity checks\n'
