@@ -12,7 +12,9 @@ GNU Stow links files from `home/` into a home directory. `dot/bin/dot` selects t
 
 `home/common` holds Zsh, Git, IdeaVim, WezTerm, Ghostty, and Herdr settings. `home/personal` adds the active Neovim configuration and agent skills. Each skill lives in `.agents/skills` and has relative symlinks under `.claude/skills` and `.pi/agent/skills`. Add both aliases when you add a skill. `home/omarchy` supplies the Linux Zsh and Ghostty overrides, Hyprland bindings and input, the Omarchy shell config, and the Meslo font.
 
-The `work` profile currently uses the shared Mac Zsh config. The `client-env` branch holds the curated work shell and Neovim setup for a separate review. `work-env/zsh/theme.zsh` remains available for manual use. `archive/`, `iterm2/`, and the remaining assets are outside the Stow packages.
+The `work` profile currently uses the shared Mac Zsh config. The `client-env` branch holds the curated work shell and Neovim setup for a separate review. `archive/`, `iterm2/`, and the remaining assets are outside the Stow packages.
+
+All profiles link the prompt to `~/.config/zsh/theme.zsh`. Edit `home/common/.config/zsh/theme.zsh` to customize it. Set `ZSH_THEME_PLAIN=1` before the theme loads to use a prompt without Nerd Font glyphs. The old `work-env/zsh/theme.zsh` path still points to the shared theme for manual use.
 
 ## Test the links in a temporary home
 

@@ -17,7 +17,8 @@ for profile in personal work omarchy; do
 
   "$dot" stow "$profile" "$target"
   "$dot" stow "$profile" "$target"
-  for path in .gitconfig .zshrc .ideavimrc .wezterm.lua .config/ghostty/config .config/herdr/config.toml; do
+  for path in .gitconfig .zshrc .ideavimrc .wezterm.lua .config/ghostty/config \
+    .config/herdr/config.toml .config/zsh/theme.zsh; do
     [[ -L "$target/$path" ]]
     cmp "$repo_dir/home/common/$path" "$target/$path"
   done

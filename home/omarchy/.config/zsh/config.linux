@@ -39,8 +39,4 @@ source /usr/share/fzf/key-bindings.zsh
 # Suggest commands from history; Omarchy's zoptions already enables highlighting.
 source /usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
 
-# Powerlevel10k owns the prompt. Its first-run wizard creates the personal config.
-source "$HOME/.local/share/powerlevel10k/powerlevel10k.zsh-theme"
-if [[ -r "$HOME/.p10k.zsh" ]]; then
-  source "$HOME/.p10k.zsh"
-fi
+source "$HOME/.config/zsh/theme.zsh"

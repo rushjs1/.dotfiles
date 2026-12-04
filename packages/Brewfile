@@ -24,6 +24,5 @@ cask "iterm2"
 cask "wezterm"
 
 # Shell
-brew "powerlevel10k"
 brew "zsh-autosuggestions"
 brew "zsh-syntax-highlighting"

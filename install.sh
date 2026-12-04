@@ -34,10 +34,6 @@ if [[ "$INSTALL_OS" == "Linux" ]]; then
 
   omarchy pkg add omarchy-zsh zsh-autosuggestions
 
-  if [[ ! -d "$HOME/.local/share/powerlevel10k" ]]; then
-    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$HOME/.local/share/powerlevel10k"
-  fi
-
   echo "Completed"
   exit 0
 fi
