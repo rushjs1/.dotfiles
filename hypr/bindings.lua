@@ -35,6 +35,9 @@ o.bind("SUPER + SHIFT + A", "ChatGPT", { launch = "chatgpt" })
 hl.unbind("SUPER + SHIFT + C") -- prev HEY calendar
 o.bind("SUPER + SHIFT + C", "ChatGPT - web", { webapp = "https://chatgpt.com" })
 
+hl.unbind("SUPER + SHIFT + E") -- prev HEY email
+o.bind("SUPER + SHIFT + E", "Gmail", { webapp = "https://mail.google.com/mail/u/0/#inbox" })
+
 hl.unbind("SUPER + SHIFT + G") -- prev signal
 o.bind("SUPER + SHIFT + G", "GitHub", { webapp = "https://github.com/rushjs1" })
 
@@ -43,6 +46,8 @@ o.bind("SUPER + SHIFT + S", "Music", { omarchy = "spotify" })
 
 hl.unbind("SUPER + SHIFT + M") -- prev Music
 o.bind("SUPER + SHIFT + M", "Google Maps", { webapp = "https://maps.google.com/", focus = true })
+
+o.rebind("SUPER + SHIFT + P", "Bitwarden", { webapp = "https://vault.bitwarden.com/#/vault" })
 
 hl.unbind("SUPER + F")
 hl.unbind("SUPER + ALT + F")
@@ -56,14 +61,21 @@ hl.config({
 	},
 })
 
-
 -- Dictation keys from before Alt + Space and Right Alt became the defaults.
 -- Remove these lines to give the keys back to applications.
 if o.dictation_installed and o.dictation_installed() then
-  o.bind("SUPER + CTRL + X", "Toggle dictation", "omarchy-dictation toggle")
-  o.bind_hold("F9", "Start dictation (push-to-talk)", "omarchy-dictation start", "Stop dictation (push-to-talk)", "omarchy-dictation stop")
+	o.rebind("SUPER + CTRL + X", "Toggle dictation", "omarchy-dictation toggle")
+	o.bind_hold(
+		"F9",
+		"Start dictation (push-to-talk)",
+		"omarchy-dictation start",
+		"Stop dictation (push-to-talk)",
+		"omarchy-dictation stop"
+	)
 end
 
 -- BEGIN OMARCHY APPSHOTS
 dofile(os.getenv("HOME") .. "/.config/hypr/omarchy-appshots.lua")
 -- END OMARCHY APPSHOTS
+
+o.bind("SUPER + ALT + O", "Workspace window overview", '"$HOME/.config/hypr/workspace-overview/overview.py"')
