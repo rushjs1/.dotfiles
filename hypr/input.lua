@@ -1,9 +1,12 @@
 -- Keep only your personal input overrides here. Uncommented settings below
 -- replace Omarchy's defaults.
 
--- MacOS style scrolling
 hl.config({
 	input = {
+		follow_mouse = 0,
+		float_switch_override_focus = 0,
+
+		-- MacOS style scrolling
 		natural_scroll = true,
 		touchpad = {
 			natural_scroll = true,
