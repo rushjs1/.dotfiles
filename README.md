@@ -36,7 +36,7 @@ GNU Stow links configuration files from `home/` into your home directory. `dot/b
 
 Use one profile per home directory. Switching profiles requires running `dot unstow` on the old profile before running `dot stow` on the new profile.
 
-All three profiles share the Neovim plugin specs under `home/common/.config/nvim/lua/john/plugins`. That shared set is the client setup. `home/full` and `home/client` each supply their own `lua/john/lazy.lua` and `lazy-lock.json`. The full `lazy.lua` also imports `lua/john/extras`, which holds the full-only plugins and specs that add languages to the shared ones through lazy.nvim `opts` functions (for example, `extras/lspconfig.lua` adds Vue, Go, Python, Java, C, and C# servers). Blade queries also live under `home/full/.config/nvim`.
+All three profiles share the Neovim plugin specs under `home/common/.config/nvim/lua/john/plugins`. That shared set is the client setup. `home/full` and `home/client` each supply their own `lua/john/lazy.lua` and `lazy-lock.json`. The full `lazy.lua` also imports `lua/john/extras`, which holds the full-only plugins and specs that add languages to the shared ones (for example, `extras/lspconfig.lua` adds Vue, Go, Python, Java, C, and C# servers). lazy.nvim merges each extras spec's `opts` table into the shared spec with the same plugin name. A list the extras add to, such as the Treesitter parsers, must appear in the shared spec's `opts_extend`, or lazy.nvim replaces the list instead of appending to it. Blade queries also live under `home/full/.config/nvim`.
 
 Each selected skill directory under `skills/` is linked directly into four real parent directories: `~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills`, and `~/.pi/agent/skills`. Sibling skills installed by other tools stay untouched.
 
@@ -94,7 +94,7 @@ The client Mac clones [dotfiles-minimal](https://github.com/rushjs1/dotfiles-min
 	dot/bin/dot export ~/dotfiles-minimal
 ```
 
-The target must be the root of a Git checkout with no uncommitted changes. `dot export` links the `client` profile into a temporary folder, copies the real files into `home/`, and replaces everything in the target except `.git`. It leaves out the Git fragment and the Gemini and Pi skill folders, and links `.claude/skills` to `.agents/skills`. `Brewfile` comes from `packages/Brewfile.client`, and `install.sh` and `README.md` come from `exports/client/`. Review the result with `git -C ~/dotfiles-minimal diff`, then commit and push it yourself.
+The target must be the root of a separate Git checkout with no uncommitted changes. `dot export` refuses this repository, its worktrees, and any folder inside or around it. `dot export` links the `client` profile into a temporary folder, copies the real files into `home/`, and replaces everything in the target except `.git`. It leaves out the Git fragment, the Gemini and Pi skill folders, and Finder `.DS_Store` files, and links `.claude/skills` to `.agents/skills`. `Brewfile` comes from `packages/Brewfile.client`, and `install.sh` and `README.md` come from `exports/client/`. Review the result with `git -C ~/dotfiles-minimal diff`, then commit and push it yourself.
 
 ## Migrate an existing machine
 

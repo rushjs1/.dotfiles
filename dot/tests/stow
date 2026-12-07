@@ -752,8 +752,8 @@ LUA
   printf 'Passed Neovim profile checks\n'
 fi
 
-# 12. Client export: refuses a dirty checkout, writes a self-contained tree with only client files,
-#     and that tree links into an empty home with plain Stow the way its install.sh does.
+# 12. Client export: refuses targets it must not clear, writes a self-contained tree with only client
+#     files, and that tree's install.sh links it into an empty home (with Homebrew stubbed).
 export_repo="$scratch/export repo"
 mkdir -p "$export_repo"
 git -C "$export_repo" init -q
@@ -769,7 +769,30 @@ fi
 [[ -f "$export_repo/stale.txt" ]]
 rm "$export_repo/wip.txt"
 
-"$dot" export "$export_repo" > "$scratch/export.out"
+refuse_export() {
+  if "$dot" export "$1" >/dev/null 2>&1; then
+    printf 'Expected export to refuse %s\n' "$1" >&2
+    exit 1
+  fi
+}
+not_git="$scratch/export not git"
+mkdir -p "$not_git"
+printf 'keep\n' > "$not_git/keep.txt"
+refuse_export "$not_git"
+[[ -f "$not_git/keep.txt" ]]
+broken_git="$scratch/export broken git"
+mkdir -p "$broken_git"
+printf 'gitdir: %s/missing\n' "$scratch" > "$broken_git/.git"
+printf 'keep\n' > "$broken_git/keep.txt"
+refuse_export "$broken_git"
+[[ -f "$broken_git/keep.txt" ]]
+refuse_export "$repo_dir"
+refuse_export "$repo_dir/home"
+[[ -x "$repo_dir/dot/bin/dot" && -d "$repo_dir/home/common" ]]
+
+# Export through a symlink to the checkout, which must still clear the checkout's stale files.
+ln -s "$export_repo" "$scratch/export link"
+"$dot" export "$scratch/export link" > "$scratch/export.out"
 grep -qF 'D stale.txt' "$scratch/export.out"
 [[ -d "$export_repo/.git" && ! -e "$export_repo/stale.txt" ]]
 cmp -s "$repo_dir/packages/Brewfile.client" "$export_repo/Brewfile"
@@ -801,9 +824,19 @@ expected_links="$(printf '%s\n' handoffs incremental-commits simplification | se
   exit 1
 }
 
+bash -n "$export_repo/install.sh"
+export_stubs="$scratch/export stubs"
 export_home="$scratch/export home"
-mkdir -p "$export_home/.agents/skills" "$export_home/.claude/skills"
-(cd "$scratch" && HOME="$scratch" stow --dir="$export_repo" --target="$export_home" home)
+mkdir -p "$export_stubs" "$export_home"
+cat > "$export_stubs/brew" <<STUB
+#!/usr/bin/env bash
+printf 'brew %s\n' "\$*" >> "$scratch/export-brew.log"
+STUB
+chmod +x "$export_stubs/brew"
+(cd "$scratch" && PATH="$export_stubs:$PATH" HOME="$export_home" "$export_repo/install.sh") > "$scratch/export-install.out"
+grep -qxF "brew bundle --no-upgrade --file=$export_repo/Brewfile" "$scratch/export-brew.log"
+[[ -L "$export_home/.zshrc" ]]
+cmp -s "$repo_dir/home/client/.zshrc" "$export_home/.zshrc"
 cmp -s "$repo_dir/skills/handoffs/SKILL.md" "$export_home/.claude/skills/handoffs/SKILL.md"
 cmp -s "$repo_dir/home/common/.config/nvim/init.lua" "$export_home/.config/nvim/init.lua"
 
@@ -818,4 +851,22 @@ git -C "$export_repo" -c user.name=t -c user.email=t@example.com commit -q -m ex
   printf 'Re-exporting an unchanged repository should produce no changes.\n' >&2
   exit 1
 }
+
+# A disposable copy of this repository, so the export can see a linked worktree of its own repository
+# and a Finder file inside a skill folder without touching the real checkout.
+copy_repo="$scratch/export source copy"
+mkdir -p "$copy_repo"
+cp -R "$repo_dir/dot" "$repo_dir/home" "$repo_dir/skills" "$repo_dir/packages" "$repo_dir/exports" "$copy_repo/"
+printf 'finder\n' > "$copy_repo/skills/handoffs/.DS_Store"
+git -C "$copy_repo" init -q
+git -C "$copy_repo" add -A
+git -C "$copy_repo" -c user.name=t -c user.email=t@example.com commit -q -m copy
+git -C "$copy_repo" worktree add -q --detach "$scratch/export source worktree"
+if "$copy_repo/dot/bin/dot" export "$scratch/export source worktree" >/dev/null 2>&1; then
+  printf 'Expected export to refuse a linked worktree of its own repository.\n' >&2
+  exit 1
+fi
+[[ -x "$scratch/export source worktree/dot/bin/dot" ]]
+"$copy_repo/dot/bin/dot" export "$export_repo" > /dev/null
+[[ -f "$export_repo/home/.agents/skills/handoffs/SKILL.md" && ! -e "$export_repo/home/.agents/skills/handoffs/.DS_Store" ]]
 printf 'Passed client export checks\n'
