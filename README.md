@@ -34,7 +34,7 @@ GNU Stow links configuration files from `home/` into your home directory. `dot/b
 
 Use one profile per home directory. Switching profiles requires running `dot unstow` on the old profile before running `dot stow` on the new profile.
 
-All three profiles share one Neovim tree under `home/common/.config/nvim`. `home/full` and `home/client` supply `lua/john/profile.lua` (`full = true` or `full = false`) and a profile-specific `lazy-lock.json`. Full-only plugin specs and Blade queries live under `home/full/.config/nvim`.
+All three profiles share the Neovim plugin specs under `home/common/.config/nvim/lua/john/plugins`. That shared set is the client setup. `home/full` and `home/client` each supply their own `lua/john/lazy.lua` and `lazy-lock.json`. The full `lazy.lua` also imports `lua/john/extras`, which holds the full-only plugins and specs that add languages to the shared ones through lazy.nvim `opts` functions (for example, `extras/lspconfig.lua` adds Vue, Go, Python, Java, C, and C# servers). Blade queries also live under `home/full/.config/nvim`.
 
 Each selected skill directory under `skills/` is linked directly into four real parent directories: `~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills`, and `~/.pi/agent/skills`. Sibling skills installed by other tools stay untouched.
 

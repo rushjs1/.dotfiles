@@ -6,7 +6,37 @@ return {
     { "antosha417/nvim-lsp-file-operations", config = true },
     { "folke/lazydev.nvim", ft = "lua", opts = {} },
   },
-  config = function()
+  opts = {
+    servers = {
+      lua_ls = {
+        settings = {
+          Lua = {
+            diagnostics = { globals = { "vim" } },
+            completion = { callSnippet = "Replace" },
+            workspace = {
+              library = {
+                [vim.fn.expand("$VIMRUNTIME/lua")] = true,
+                [vim.fn.stdpath("config") .. "/lua"] = true,
+              },
+            },
+          },
+        },
+      },
+      ts_ls = {},
+      emmet_ls = {
+        filetypes = {
+          "html",
+          "typescriptreact",
+          "javascriptreact",
+          "css",
+          "sass",
+          "scss",
+          "less",
+        },
+      },
+    },
+  },
+  config = function(_, lsp_opts)
     local cmp_nvim_lsp = require("cmp_nvim_lsp")
 
     -- used to enable autocompletion (assign to every lsp server config)
@@ -79,141 +109,9 @@ return {
       },
     })
 
-    local profile = require("john.profile")
-
-    vim.lsp.config("lua_ls", {
-      capabilities = capabilities,
-      settings = {
-        Lua = {
-          diagnostics = { globals = { "vim" } },
-          completion = { callSnippet = "Replace" },
-          workspace = {
-            library = {
-              [vim.fn.expand("$VIMRUNTIME/lua")] = true,
-              [vim.fn.stdpath("config") .. "/lua"] = true,
-            },
-          },
-        },
-      },
-    })
-
-    local ts_ls_config = {
-      capabilities = capabilities,
-    }
-
-    if profile.full then
-      local vue_language_server_path = vim.fn.stdpath("data")
-        .. "/mason/packages/vue-language-server/node_modules/@vue/language-server"
-
-      ts_ls_config.filetypes = {
-        "javascript",
-        "javascriptreact",
-        "typescript",
-        "typescriptreact",
-        "vue",
-      }
-      ts_ls_config.init_options = {
-        plugins = {
-          {
-            name = "@vue/typescript-plugin",
-            location = vue_language_server_path,
-            languages = { "javascript", "typescript", "vue" },
-          },
-        },
-      }
-    end
-
-    vim.lsp.config("ts_ls", ts_ls_config)
-
-    local emmet_filetypes = {
-      "html",
-      "typescriptreact",
-      "javascriptreact",
-      "css",
-      "sass",
-      "scss",
-      "less",
-    }
-
-    if profile.full then
-      vim.list_extend(emmet_filetypes, { "svelte", "vue", "blade" })
-    end
-
-    vim.lsp.config("emmet_ls", {
-      capabilities = capabilities,
-      filetypes = emmet_filetypes,
-    })
-
-    vim.lsp.enable("lua_ls")
-    vim.lsp.enable("ts_ls")
-    vim.lsp.enable("emmet_ls")
-
-    if profile.full then
-      vim.lsp.config("vue_ls", {
-        capabilities = capabilities,
-        cmd = function(dispatchers, config)
-          local project_root = config.root_dir or vim.fn.getcwd()
-          local typescript_lib = vim.fs.find("node_modules/typescript/lib", {
-            path = project_root,
-            upward = true,
-            type = "directory",
-          })[1]
-
-          if not typescript_lib then
-            vim.notify(
-              "vue_ls requires TypeScript in the project. Install it with your package manager (for example, `npm install --save-dev typescript`).",
-              vim.log.levels.ERROR
-            )
-            return
-          end
-
-          return vim.lsp.rpc.start({ "vue-language-server", "--stdio", "--tsdk=" .. typescript_lib }, dispatchers)
-        end,
-      })
-
-      vim.lsp.config("tailwindcss", {
-        capabilities = capabilities,
-        filetypes = {
-          "html",
-          "typescriptreact",
-          "javascriptreact",
-          "vue",
-        },
-      })
-
-      vim.lsp.config("clangd", {
-        capabilities = capabilities,
-        filetypes = {
-          "c",
-          "cpp",
-          "objc",
-          "objcpp",
-        },
-      })
-
-      vim.lsp.config("pyright", {
-        capabilities = capabilities,
-      })
-
-      vim.lsp.config("gopls", {
-        capabilities = capabilities,
-      })
-
-      vim.lsp.config("jdtls", {
-        capabilities = capabilities,
-      })
-
-      vim.lsp.config("roslyn_ls", {
-        capabilities = capabilities,
-      })
-
-      vim.lsp.enable("vue_ls")
-      vim.lsp.enable("tailwindcss")
-      vim.lsp.enable("clangd")
-      vim.lsp.enable("pyright")
-      vim.lsp.enable("gopls")
-      vim.lsp.enable("jdtls")
-      vim.lsp.enable("roslyn_ls")
+    for name, server in pairs(lsp_opts.servers) do
+      vim.lsp.config(name, vim.tbl_extend("force", { capabilities = capabilities }, server))
+      vim.lsp.enable(name)
     end
   end,
 }

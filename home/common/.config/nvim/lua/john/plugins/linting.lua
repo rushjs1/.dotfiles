@@ -1,5 +1,3 @@
-local profile = require("john.profile")
-
 local eslint_config_files = {
   "eslint.config.js",
   "eslint.config.mjs",
@@ -14,18 +12,6 @@ local eslint_config_files = {
   ".eslintrc.yaml",
   ".eslintrc.yml",
 }
-
-local eslint_filetypes = {
-  javascript = true,
-  javascriptreact = true,
-  typescript = true,
-  typescriptreact = true,
-  svelte = true,
-}
-
-if profile.full then
-  eslint_filetypes.vue = true
-end
 
 -- Older projects, such as create-react-app ones, keep their ESLint settings in package.json.
 local is_eslint_config = function(name, path)
@@ -84,10 +70,10 @@ local tryLint = function(lint, lint_augroup)
   vim.api.nvim_create_autocmd({ "BufEnter", "BufWritePost", "InsertLeave" }, {
     group = lint_augroup,
     callback = function(args)
-      local filetype = vim.bo[args.buf].filetype
-      local config = eslint_filetypes[filetype] and find_eslint_config(args.buf) or nil
+      local uses_eslint = vim.tbl_contains(lint.linters_by_ft[vim.bo[args.buf].filetype] or {}, "eslint_d")
+      local config = uses_eslint and find_eslint_config(args.buf) or nil
 
-      if eslint_filetypes[filetype] and not config then
+      if uses_eslint and not config then
         return
       end
 
@@ -99,23 +85,19 @@ end
 return {
   "mfussenegger/nvim-lint",
   event = { "BufReadPre", "BufNewFile" },
-  config = function()
-    local lint = require("lint")
-
-    local linters_by_ft = {
+  opts = {
+    linters_by_ft = {
       javascript = { "eslint_d" },
       typescript = { "eslint_d" },
       javascriptreact = { "eslint_d" },
       typescriptreact = { "eslint_d" },
       svelte = { "eslint_d" },
-    }
+    },
+  },
+  config = function(_, opts)
+    local lint = require("lint")
 
-    if profile.full then
-      linters_by_ft.vue = { "eslint_d" }
-      linters_by_ft.php = { "phpcs" }
-    end
-
-    lint.linters_by_ft = linters_by_ft
+    lint.linters_by_ft = opts.linters_by_ft
 
     local lint_augroup = vim.api.nvim_create_augroup("lint", { clear = true })
 

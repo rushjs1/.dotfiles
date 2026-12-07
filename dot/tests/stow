@@ -42,11 +42,11 @@ for profile in personal omarchy client; do
     assert_linked_to "$target/.zshrc" "$repo_dir/home/client/.zshrc"
     assert_linked_to "$target/.config/ghostty/config" "$repo_dir/home/client/.config/ghostty/config"
     assert_linked_to "$target/.config/nvim/lazy-lock.json" "$repo_dir/home/client/.config/nvim/lazy-lock.json"
-    assert_linked_to "$target/.config/nvim/lua/john/profile.lua" "$repo_dir/home/client/.config/nvim/lua/john/profile.lua"
+    assert_linked_to "$target/.config/nvim/lua/john/lazy.lua" "$repo_dir/home/client/.config/nvim/lua/john/lazy.lua"
     assert_linked_to "$target/Library/Application Support/Code/User/settings.json" \
       "$repo_dir/home/client/Library/Application Support/Code/User/settings.json"
     [[ ! -e "$target/.wezterm.lua" && ! -L "$target/.wezterm.lua" ]]
-    [[ ! -e "$target/.config/nvim/lua/john/plugins/diffstream.lua" ]]
+    [[ ! -e "$target/.config/nvim/lua/john/extras" ]]
     [[ ! -e "$target/.config/nvim/after/queries/blade/highlights.scm" ]]
 
     for root in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skills; do
@@ -62,8 +62,8 @@ for profile in personal omarchy client; do
     assert_linked_to "$target/.wezterm.lua" "$repo_dir/home/full/.wezterm.lua"
     assert_linked_to "$target/.config/ghostty/config" "$repo_dir/home/full/.config/ghostty/config"
     assert_linked_to "$target/.config/nvim/lazy-lock.json" "$repo_dir/home/full/.config/nvim/lazy-lock.json"
-    assert_linked_to "$target/.config/nvim/lua/john/profile.lua" "$repo_dir/home/full/.config/nvim/lua/john/profile.lua"
-    assert_linked_to "$target/.config/nvim/lua/john/plugins/diffstream.lua" "$repo_dir/home/full/.config/nvim/lua/john/plugins/diffstream.lua"
+    assert_linked_to "$target/.config/nvim/lua/john/lazy.lua" "$repo_dir/home/full/.config/nvim/lua/john/lazy.lua"
+    assert_linked_to "$target/.config/nvim/lua/john/extras/diffstream.lua" "$repo_dir/home/full/.config/nvim/lua/john/extras/diffstream.lua"
     assert_linked_to "$target/.config/nvim/after/queries/blade/highlights.scm" "$repo_dir/home/full/.config/nvim/after/queries/blade/highlights.scm"
     [[ ! -e "$target/Library/Application Support/Code/User/settings.json" ]]
 
@@ -659,39 +659,45 @@ if command -v nvim >/dev/null 2>&1; then
 local ok, err = xpcall(function()
   local expected_full = (vim.env.DOT_EXPECT_FULL == "1")
   local cfg_root = vim.env.DOT_NVIM_ROOT
-  local p = require("john.profile")
-  assert(p.full == expected_full, "profile.full mismatch")
 
   for _, f in ipairs(vim.fn.globpath(cfg_root, "**/*.lua", false, true)) do
     assert(loadfile(f), "failed to parse " .. f)
   end
 
-  local mason = require("john.plugins.lsp.mason")
-  local ensure = mason[2].opts.ensure_installed
+  local mason = require("john.plugins.lsp.mason")[2].opts
+  local servers = require("john.plugins.lsp.lspconfig").opts.servers
+  local linters = require("john.plugins.linting").opts.linters_by_ft
+  local formatters = require("john.plugins.formatting").opts.formatters_by_ft
+
+  local has_extras = pcall(require, "john.extras.mason")
+  assert(has_extras == expected_full, "john.extras presence mismatch")
+
   if expected_full then
-    assert(vim.deep_equal(ensure, { "pyright", "gopls" }), "full mason mismatch")
-  else
-    assert(vim.deep_equal(ensure, { "ts_ls", "lua_ls", "emmet_ls" }), "client mason mismatch")
+    require("john.extras.mason").opts(nil, mason)
+    require("john.extras.lspconfig").opts(nil, { servers = servers })
+    require("john.extras.linting").opts(nil, { linters_by_ft = linters })
+    require("john.extras.formatting").opts(nil, { formatters_by_ft = formatters })
   end
 
-  local ts = require("john.plugins.treesitter")
-  assert((ts.init ~= nil) == expected_full, "treesitter blade init mismatch")
+  local expected_mason = { "ts_ls", "lua_ls", "emmet_ls" }
+  if expected_full then
+    vim.list_extend(expected_mason, { "pyright", "gopls" })
+  end
+  assert(vim.deep_equal(mason.ensure_installed, expected_mason), "mason ensure_installed mismatch")
+  assert((servers.vue_ls ~= nil) == expected_full, "vue_ls presence mismatch")
+  assert((linters.vue ~= nil) == expected_full, "vue linter presence mismatch")
+  assert((formatters.blade ~= nil) == expected_full, "blade formatter presence mismatch")
+
+  local lazy_lua = table.concat(vim.fn.readfile(cfg_root .. "/lua/john/lazy.lua"), "\n")
+  assert((lazy_lua:find('import = "john.extras"', 1, true) ~= nil) == expected_full, "john.extras import mismatch")
 
   require("john.core.keymaps")
-  local diff_ok, diff_spec = pcall(require, "john.plugins.diffstream")
-  assert(diff_ok == expected_full, "diffstream presence mismatch")
   if expected_full then
-    assert(type(diff_spec.init) == "function", "diffstream init missing")
-    diff_spec.init()
+    require("john.extras.diffstream").init()
     assert(vim.fn.maparg("<leader><leader>d", "n") ~= "", "diffstream keymap missing")
   else
     assert(vim.fn.maparg("<leader><leader>d", "n") == "", "unexpected diffstream keymap on client")
   end
-
-  assert(type(require("john.plugins.alpha").config) == "function")
-  assert(type(require("john.plugins.formatting").config) == "function")
-  assert(type(require("john.plugins.linting").config) == "function")
-  assert(type(require("john.plugins.lsp.lspconfig").config) == "function")
 end, debug.traceback)
 
 if not ok then
