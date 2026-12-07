@@ -16,6 +16,13 @@ EOF
 # scanned during stale-link cleanup and unstow.
 RETIRED_ROOTS=()
 
+SKILL_ROOTS=(
+  .agents/skills
+  .claude/skills
+  .gemini/config/skills
+  .pi/agent/skills
+)
+
 # Derive managed app roots dynamically from all packages under $repo_dir/home/*
 # so adding a new app under .config/<app> works for both stow and unstow without
 # duplicating a hardcoded directory list.
@@ -181,6 +188,125 @@ preflight_configs() {
   return "$conflicts"
 }
 
+load_selected_skills() {
+  selected_skills=()
+  local skill_file skill_dir
+  for skill_file in "$repo_dir"/skills/*/SKILL.md; do
+    [[ -f "$skill_file" ]] || continue
+    skill_dir="$(dirname -- "$skill_file")"
+    selected_skills+=("$(basename -- "$skill_dir")")
+  done
+}
+
+is_selected_skill() {
+  local needle="$1"
+  local item
+  for item in "${selected_skills[@]+"${selected_skills[@]}"}"; do
+    [[ "$item" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+is_owned_skill_link() {
+  local root="$1"
+  local name="$2"
+  link_points_to "$target/$root/$name" "$repo_dir/skills/$name" 0
+}
+
+preflight_skills() {
+  local conflicts=0
+  local root name dest expected bad_anc
+
+  for root in "${SKILL_ROOTS[@]}"; do
+    if bad_anc="$(find_bad_ancestor "$target" "$root/placeholder")"; then
+      if [[ -L "$target/$bad_anc" ]]; then
+        printf 'Conflict: skill parent path is a symlink: %s -> %s\n' "$target/$bad_anc" "$(readlink "$target/$bad_anc")" >&2
+      else
+        printf 'Conflict: skill parent path is not a directory: %s\n' "$target/$bad_anc" >&2
+      fi
+      conflicts=1
+      continue
+    fi
+
+    for name in "${selected_skills[@]+"${selected_skills[@]}"}"; do
+      expected="$repo_dir/skills/$name"
+      if [[ ! -f "$expected/SKILL.md" ]]; then
+        printf 'Missing canonical skill: %s/SKILL.md\n' "$expected" >&2
+        conflicts=1
+        continue
+      fi
+
+      dest="$target/$root/$name"
+      if [[ -L "$dest" ]]; then
+        if ! link_points_to "$dest" "$expected" 0; then
+          printf 'Conflict: skill symlink points elsewhere: %s -> %s\n' "$dest" "$(readlink "$dest")" >&2
+          conflicts=1
+        fi
+      elif [[ -e "$dest" ]]; then
+        printf 'Conflict: existing skill path: %s\n' "$dest" >&2
+        conflicts=1
+      fi
+    done
+  done
+
+  return "$conflicts"
+}
+
+prune_stale_skills() {
+  local root entry name
+  for root in "${SKILL_ROOTS[@]}"; do
+    is_real_dir_path "$target" "$root" || continue
+    while IFS= read -r -d '' entry; do
+      name="$(basename -- "$entry")"
+      if is_owned_skill_link "$root" "$name" && [[ ! -e "$entry" ]]; then
+        if ((dry_run)); then
+          printf 'PRUNE: %s/%s\n' "$root" "$name"
+        else
+          rm -- "$entry"
+        fi
+      fi
+    done < <(find "$target/$root" -maxdepth 1 -type l -print0 2>/dev/null)
+  done
+}
+
+apply_skills() {
+  local root name dest expected
+  for root in "${SKILL_ROOTS[@]}"; do
+    for name in "${selected_skills[@]+"${selected_skills[@]}"}"; do
+      dest="$target/$root/$name"
+      expected="$repo_dir/skills/$name"
+      if is_owned_skill_link "$root" "$name"; then
+        continue
+      fi
+      if ((dry_run)); then
+        printf 'LINK: %s/%s => %s\n' "$root" "$name" "$expected"
+      else
+        mkdir -p "$target/$root"
+        ln -s "$expected" "$dest"
+      fi
+    done
+  done
+}
+
+unstow_skills() {
+  local root entry name
+  for root in "${SKILL_ROOTS[@]}"; do
+    is_real_dir_path "$target" "$root" || continue
+    while IFS= read -r -d '' entry; do
+      name="$(basename -- "$entry")"
+      if is_owned_skill_link "$root" "$name"; then
+        if is_selected_skill "$name" || [[ ! -e "$entry" ]]; then
+          if ((dry_run)); then
+            printf 'UNLINK: %s/%s\n' "$root" "$name"
+          else
+            rm -- "$entry"
+          fi
+        fi
+      fi
+    done < <(find "$target/$root" -maxdepth 1 -type l -print0 2>/dev/null)
+  done
+}
+
 run_stow_create() {
   local stow_sandbox
   stow_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/dot-stow.XXXXXX")"
@@ -303,6 +429,7 @@ repo_dir="$(CDPATH= cd -- "$script_dir/../.." && pwd -P)"
 target="$(CDPATH= cd -- "$target_arg" && pwd -P)"
 
 load_managed_roots
+load_selected_skills
 
 case "$command_name" in
   stow)
@@ -310,15 +437,22 @@ case "$command_name" in
       printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
       exit 1
     }
-    preflight_configs 0
+    preflight_failed=0
+    preflight_configs 0 || preflight_failed=1
+    preflight_skills || preflight_failed=1
+    ((preflight_failed == 0)) || exit 1
     run_stow_create
+    apply_skills
     ;;
   restow)
     command -v stow >/dev/null 2>&1 || {
       printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
       exit 1
     }
-    preflight_configs 1
+    preflight_failed=0
+    preflight_configs 1 || preflight_failed=1
+    preflight_skills || preflight_failed=1
+    ((preflight_failed == 0)) || exit 1
     pruned_any=0
     while IFS= read -r -d '' stale_rel; do
       pruned_any=1
@@ -328,11 +462,13 @@ case "$command_name" in
         rm -- "$target/$stale_rel"
       fi
     done < <(list_owned_config_links_nul 1)
+    prune_stale_skills
     if ((dry_run && pruned_any)); then
       print_restow_dry_run_links
     else
       run_stow_create
     fi
+    apply_skills
     ;;
   unstow)
     while IFS= read -r -d '' owned_rel; do
@@ -342,5 +478,6 @@ case "$command_name" in
         rm -- "$target/$owned_rel"
       fi
     done < <(list_owned_config_links_nul 0)
+    unstow_skills
     ;;
 esac

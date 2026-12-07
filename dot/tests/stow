@@ -42,6 +42,18 @@ for profile in personal omarchy; do
   assert_linked_to "$target/.config/ghostty/config" "$repo_dir/home/full/.config/ghostty/config"
   [[ -d "$target/.config" && ! -L "$target/.config" ]]
 
+  for skill_file in "$repo_dir"/skills/*/SKILL.md; do
+    skill_dir="$(dirname -- "$skill_file")"
+    skill_name="$(basename -- "$skill_dir")"
+    for root in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skills; do
+      [[ -d "$target/$root" && ! -L "$target/$root" ]]
+      [[ -L "$target/$root/$skill_name" ]]
+      cmp -s "$skill_file" "$target/$root/$skill_name/SKILL.md"
+    done
+  done
+  cmp -s "$repo_dir/skills/health-check/scripts/collect.py" \
+    "$target/.gemini/config/skills/health-check/scripts/collect.py"
+
   for path in \
     .config/ghostty/config.linux \
     .config/hypr/bindings.lua \
@@ -475,3 +487,64 @@ EOF
   fi
 done
 printf 'Passed Git identity checks\n'
+
+# 10. Four-root skill linking: foreign siblings preserved, conflicts rejected,
+#     stale removed skills pruned, and --dry-run creates no missing roots.
+sk_repo="$scratch/sk-repo"
+sk_target="$scratch/sk-target"
+mkdir -p \
+  "$sk_repo/dot/bin" \
+  "$sk_repo/dot/lib" \
+  "$sk_repo/home/common" \
+  "$sk_repo/home/full" \
+  "$sk_repo/skills/alpha/scripts" \
+  "$sk_repo/skills/beta" \
+  "$sk_target"
+cp "$dot" "$sk_repo/dot/bin/dot"
+cp "$repo_dir/dot/lib/path.sh" "$sk_repo/dot/lib/path.sh"
+chmod +x "$sk_repo/dot/bin/dot"
+printf 'common\n' > "$sk_repo/home/common/.ideavimrc"
+printf 'full\n' > "$sk_repo/home/full/.zshrc"
+printf '# alpha\n' > "$sk_repo/skills/alpha/SKILL.md"
+printf 'print(1)\n' > "$sk_repo/skills/alpha/scripts/run.py"
+printf '# beta\n' > "$sk_repo/skills/beta/SKILL.md"
+
+sk_plan="$("$sk_repo/dot/bin/dot" stow personal --dry-run --target "$sk_target" 2>&1)"
+grep -qF 'LINK: .gemini/config/skills/alpha =>' <<< "$sk_plan"
+[[ ! -e "$sk_target/.agents" && ! -e "$sk_target/.claude" && ! -e "$sk_target/.gemini" && ! -e "$sk_target/.pi" ]]
+
+for root in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skills; do
+  mkdir -p "$sk_target/$root/foreign-skill"
+  printf '# foreign\n' > "$sk_target/$root/foreign-skill/SKILL.md"
+done
+
+"$sk_repo/dot/bin/dot" stow personal --target "$sk_target"
+for root in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skills; do
+  cmp -s "$sk_repo/skills/alpha/scripts/run.py" "$sk_target/$root/alpha/scripts/run.py"
+  [[ -f "$sk_target/$root/foreign-skill/SKILL.md" ]]
+done
+
+rm -rf "$sk_repo/skills/beta"
+"$sk_repo/dot/bin/dot" restow personal --target "$sk_target"
+for root in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skills; do
+  [[ ! -L "$sk_target/$root/beta" ]]
+  [[ -L "$sk_target/$root/alpha" ]]
+  [[ -f "$sk_target/$root/foreign-skill/SKILL.md" ]]
+done
+
+"$sk_repo/dot/bin/dot" unstow personal --target "$sk_target"
+for root in .agents/skills .claude/skills .gemini/config/skills .pi/agent/skills; do
+  [[ ! -L "$sk_target/$root/alpha" ]]
+  [[ -f "$sk_target/$root/foreign-skill/SKILL.md" ]]
+done
+
+sk_conflict="$scratch/sk-conflict"
+mkdir -p "$sk_conflict/.claude/skills/alpha"
+printf '# alpha\n' > "$sk_conflict/.claude/skills/alpha/SKILL.md"
+if "$sk_repo/dot/bin/dot" stow personal --target "$sk_conflict" > "$scratch/sk-conflict.log" 2>&1; then
+  printf 'Expected real directory at skill path to fail preflight.\n' >&2
+  exit 1
+fi
+[[ ! -e "$sk_conflict/.ideavimrc" && ! -L "$sk_conflict/.ideavimrc" ]]
+[[ ! -e "$sk_conflict/.agents/skills/alpha" ]]
+printf 'Passed four-root skill checks\n'
