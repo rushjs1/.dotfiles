@@ -1,0 +1,6 @@
+[include]
+	path = ~/.config/dotfiles/git.inc
+	path = ~/.config/git/personal.inc
+
+[includeIf "gitdir:~/work/"]
+	path = ~/.config/git/work.inc

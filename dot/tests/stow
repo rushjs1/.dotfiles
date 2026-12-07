@@ -32,6 +32,7 @@ for profile in personal omarchy; do
   "$dot" stow "$profile" --target "$target"
 
   assert_linked_to "$target/.ideavimrc" "$repo_dir/home/common/.ideavimrc"
+  assert_linked_to "$target/.config/dotfiles/git.inc" "$repo_dir/home/common/.config/dotfiles/git.inc"
   assert_linked_to "$target/.config/herdr/config.toml" "$repo_dir/home/common/.config/herdr/config.toml"
   assert_linked_to "$target/.config/zsh/theme.zsh" "$repo_dir/home/common/.config/zsh/theme.zsh"
   assert_linked_to "$target/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
@@ -394,3 +395,83 @@ backup_root="$(find "$mig_target/.dotfiles-backups" -mindepth 1 -maxdepth 1 -typ
 assert_linked_to "$mig_target/.zshrc" "$mig_new_repo/home/full/.zshrc"
 assert_linked_to "$mig_target/.config/nvim/lua/john/core/init.lua" "$mig_new_repo/home/common/.config/nvim/lua/john/core/init.lua"
 printf 'Passed migration helper checks\n'
+
+# 9. Git identity templates (personal, work, both), Omarchy XDG precedence,
+#    linked worktrees, and local-only git config --global writes.
+run_git_isolated() {
+  local ghome="$1"
+  shift
+  HOME="$ghome" \
+  XDG_CONFIG_HOME="$ghome/.config" \
+  GIT_CONFIG_NOSYSTEM=1 \
+  env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_SYSTEM -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS \
+    -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
+    git "$@"
+}
+
+for mode in personal work both; do
+  ghome="$scratch/git-$mode"
+  mkdir -p "$ghome/.config/git" "$ghome/projects/side" "$ghome/work/client"
+  "$dot" stow personal --target "$ghome"
+
+  cat > "$ghome/.config/git/config" <<'EOF'
+[init]
+	defaultBranch = main
+[user]
+	name = Distro Default
+	email = distro@example.test
+EOF
+
+  cat > "$ghome/.config/git/personal.inc" <<'EOF'
+[user]
+	name = Personal User
+	email = personal@example.test
+EOF
+  cat > "$ghome/.config/git/work.inc" <<'EOF'
+[user]
+	name = Work User
+	email = work@example.test
+EOF
+
+  cp "$repo_dir/examples/git/gitconfig.$mode" "$ghome/.gitconfig"
+
+  run_git_isolated "$ghome" init -q "$ghome/projects/side"
+  run_git_isolated "$ghome" init -q "$ghome/work/client"
+
+  case "$mode" in
+    personal)
+      side_email='personal@example.test'
+      work_email='personal@example.test'
+      ;;
+    work)
+      side_email='work@example.test'
+      work_email='work@example.test'
+      ;;
+    both)
+      side_email='personal@example.test'
+      work_email='work@example.test'
+      ;;
+  esac
+
+  [[ "$(run_git_isolated "$ghome" -C "$ghome/projects/side" config --get user.email)" == "$side_email" ]]
+  [[ "$(run_git_isolated "$ghome" -C "$ghome/work/client" config --get user.email)" == "$work_email" ]]
+  [[ "$(run_git_isolated "$ghome" -C "$ghome/work/client" config --get core.editor)" == "nvim" ]]
+  [[ "$(run_git_isolated "$ghome" -C "$ghome/work/client" config --get init.defaultBranch)" == "main" ]]
+  run_git_isolated "$ghome" -C "$ghome/work/client" var GIT_AUTHOR_IDENT | grep -qF "<$work_email>"
+  run_git_isolated "$ghome" -C "$ghome/work/client" var GIT_COMMITTER_IDENT | grep -qF "<$work_email>"
+
+  if [[ "$mode" == "both" ]]; then
+    printf 'hello\n' > "$ghome/work/client/README"
+    run_git_isolated "$ghome" -C "$ghome/work/client" add README
+    run_git_isolated "$ghome" -C "$ghome/work/client" commit -q -m init
+    run_git_isolated "$ghome" -C "$ghome/work/client" worktree add -q -b wt-check "$ghome/projects/client-wt"
+    [[ "$(run_git_isolated "$ghome" -C "$ghome/projects/client-wt" config --get user.email)" == "work@example.test" ]]
+    run_git_isolated "$ghome" -C "$ghome/projects/client-wt" var GIT_AUTHOR_IDENT | grep -qF "<work@example.test>"
+
+    inc_checksum="$(cksum < "$repo_dir/home/common/.config/dotfiles/git.inc")"
+    run_git_isolated "$ghome" config --global alias.st status
+    [[ "$(cksum < "$repo_dir/home/common/.config/dotfiles/git.inc")" == "$inc_checksum" ]]
+    grep -qF 'st = status' "$ghome/.gitconfig"
+  fi
+done
+printf 'Passed Git identity checks\n'
