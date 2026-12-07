@@ -1,19 +1,19 @@
-local function register_blade_parser()
-  require("nvim-treesitter.parsers").blade = {
-    install_info = {
-      url = "https://github.com/EmranMR/tree-sitter-blade",
-      files = { "src/parser.c" },
-      branch = "main",
-    },
-  }
-end
-
 return {
   "nvim-treesitter/nvim-treesitter",
   init = function()
+    -- nvim-treesitter reloads its parser table and fires TSUpdate before every install or update.
     vim.api.nvim_create_autocmd("User", {
+      group = vim.api.nvim_create_augroup("JohnBladeParser", { clear = true }),
       pattern = "TSUpdate",
-      callback = register_blade_parser,
+      callback = function()
+        require("nvim-treesitter.parsers").blade = {
+          install_info = {
+            url = "https://github.com/EmranMR/tree-sitter-blade",
+            files = { "src/parser.c" },
+            branch = "main",
+          },
+        }
+      end,
     })
 
     vim.filetype.add({
@@ -22,12 +22,8 @@ return {
       },
     })
   end,
-  opts = function(_, opts)
-    -- lazy.nvim resolves opts right before both build and config, so this registers Blade before
-    -- either one installs parsers or sets up nvim-treesitter.
-    register_blade_parser()
-
-    vim.list_extend(opts.parsers, {
+  opts = {
+    parsers = {
       "java",
       "python",
       "go",
@@ -45,9 +41,8 @@ return {
       "c",
       "cpp",
       "c_sharp",
-    })
-
-    vim.list_extend(opts.filetypes, {
+    },
+    filetypes = {
       "java",
       "python",
       "go",
@@ -65,6 +60,6 @@ return {
       "c",
       "cpp",
       "cs",
-    })
-  end,
+    },
+  },
 }

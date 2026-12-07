@@ -4,6 +4,7 @@ set -euo pipefail
 repo_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 dot="$repo_dir/dot/bin/dot"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-stow.XXXXXX")"
+scratch="$(CDPATH= cd -- "$scratch" && pwd -P)"
 trap 'rm -rf -- "$scratch"' EXIT
 
 assert_linked_to() {
@@ -664,32 +665,51 @@ local ok, err = xpcall(function()
     assert(loadfile(f), "failed to parse " .. f)
   end
 
-  local mason = require("john.plugins.lsp.mason")[2].opts
-  local servers = require("john.plugins.lsp.lspconfig").opts.servers
-  local linters = require("john.plugins.linting").opts.linters_by_ft
-  local formatters = require("john.plugins.formatting").opts.formatters_by_ft
+  local base = {
+    mason = require("john.plugins.lsp.mason")[2],
+    lspconfig = require("john.plugins.lsp.lspconfig"),
+    linting = require("john.plugins.linting"),
+    formatting = require("john.plugins.formatting"),
+    treesitter = require("john.plugins.treesitter"),
+  }
+  assert(vim.deep_equal(base.mason.opts.ensure_installed, { "ts_ls", "lua_ls", "emmet_ls" }), "shared mason list changed")
+  assert(base.lspconfig.opts.servers.vue_ls == nil, "vue_ls leaked into the shared specs")
+  assert(base.linting.opts.linters_by_ft.vue == nil, "vue linter leaked into the shared specs")
+  assert(base.formatting.opts.formatters_by_ft.blade == nil, "blade formatter leaked into the shared specs")
+  assert(type(base.formatting.opts.format_on_save) == "table", "shared format_on_save should be a table")
+  assert(not vim.tbl_contains(base.treesitter.opts.parsers, "blade"), "blade parser leaked into the shared specs")
 
   local has_extras = pcall(require, "john.extras.mason")
   assert(has_extras == expected_full, "john.extras presence mismatch")
 
   if expected_full then
-    require("john.extras.mason").opts(nil, mason)
-    require("john.extras.lspconfig").opts(nil, { servers = servers })
-    require("john.extras.linting").opts(nil, { linters_by_ft = linters })
-    require("john.extras.formatting").opts(nil, { formatters_by_ft = formatters })
+    local extras = {}
+    for name, spec in pairs(base) do
+      extras[name] = require("john.extras." .. name)
+      assert(extras[name][1] == spec[1], "john.extras." .. name .. " does not extend " .. spec[1])
+    end
+    -- lazy.nvim replaces lists unless the shared spec names them in opts_extend.
+    assert(vim.tbl_contains(base.mason.opts_extend, "ensure_installed"), "mason list would be replaced")
+    assert(vim.tbl_contains(extras.lspconfig.opts.servers.emmet_ls.filetypes, "html"), "full emmet_ls filetypes must keep the shared ones")
+    assert(vim.tbl_contains(base.treesitter.opts_extend, "parsers"), "treesitter parsers would be replaced")
+    assert(vim.tbl_contains(base.treesitter.opts_extend, "filetypes"), "treesitter filetypes would be replaced")
+    assert(extras.lspconfig.opts.servers.vue_ls ~= nil, "full profile is missing vue_ls")
+    assert(extras.linting.opts.linters_by_ft.vue ~= nil, "full profile is missing the vue linter")
+    assert(type(extras.formatting.opts.format_on_save) == "function", "full profile should skip Java on save")
+    assert(vim.tbl_contains(extras.treesitter.opts.parsers, "blade"), "full profile is missing the blade parser")
+    assert(type(extras.treesitter.init) == "function", "full profile is missing blade registration")
   end
-
-  local expected_mason = { "ts_ls", "lua_ls", "emmet_ls" }
-  if expected_full then
-    vim.list_extend(expected_mason, { "pyright", "gopls" })
-  end
-  assert(vim.deep_equal(mason.ensure_installed, expected_mason), "mason ensure_installed mismatch")
-  assert((servers.vue_ls ~= nil) == expected_full, "vue_ls presence mismatch")
-  assert((linters.vue ~= nil) == expected_full, "vue linter presence mismatch")
-  assert((formatters.blade ~= nil) == expected_full, "blade formatter presence mismatch")
 
   local lazy_lua = table.concat(vim.fn.readfile(cfg_root .. "/lua/john/lazy.lua"), "\n")
-  assert((lazy_lua:find('import = "john.extras"', 1, true) ~= nil) == expected_full, "john.extras import mismatch")
+  local plugins_at = lazy_lua:find('import = "john.plugins" }', 1, true)
+  local lsp_at = lazy_lua:find('import = "john.plugins.lsp" }', 1, true)
+  local extras_at = lazy_lua:find('import = "john.extras" }', 1, true)
+  assert(plugins_at and lsp_at, "lazy.lua must import the shared specs")
+  if expected_full then
+    assert(extras_at and extras_at > plugins_at and extras_at > lsp_at, "john.extras must be imported after the shared specs")
+  else
+    assert(extras_at == nil, "client lazy.lua must not import john.extras")
+  end
 
   require("john.core.keymaps")
   if expected_full then

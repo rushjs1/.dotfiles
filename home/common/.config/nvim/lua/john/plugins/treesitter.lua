@@ -2,6 +2,7 @@ return {
   "nvim-treesitter/nvim-treesitter",
   branch = "main",
   lazy = false,
+  opts_extend = { "parsers", "filetypes" },
   opts = {
     parsers = {
       "json",
