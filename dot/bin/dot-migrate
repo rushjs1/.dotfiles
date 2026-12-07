@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P && printf x)"
+script_dir="${script_dir%$'\nx'}"
 # shellcheck source=../lib/path.sh
 source "$script_dir/../lib/path.sh"
 
@@ -60,17 +61,22 @@ if [[ ! -d "$target_arg" ]]; then
   exit 2
 fi
 
-repo_dir="$(CDPATH= cd -- "$script_dir/../.." && pwd -P)"
-target="$(CDPATH= cd -- "$target_arg" && pwd -P)"
+repo_dir="$(CDPATH= cd -- "$script_dir/../.." && pwd -P && printf x)"
+repo_dir="${repo_dir%$'\nx'}"
+target="$(CDPATH= cd -- "$target_arg" && pwd -P && printf x)"
+target="${target%$'\nx'}"
 
 if [[ -z "$from_arg" ]]; then
   from_repo="$repo_dir"
 elif [[ -d "$from_arg" ]]; then
-  from_repo="$(CDPATH= cd -- "$from_arg" && pwd -P)"
+  from_repo="$(CDPATH= cd -- "$from_arg" && pwd -P && printf x)"
+  from_repo="${from_repo%$'\nx'}"
 elif [[ "$from_arg" == /* ]]; then
-  from_repo="$(normalize_abs_path "$from_arg")"
+  from_repo="$(normalize_abs_path "$from_arg"; printf x)"
+  from_repo="${from_repo%x}"
 else
-  from_repo="$(normalize_abs_path "$PWD/$from_arg")"
+  from_repo="$(normalize_abs_path "$PWD/$from_arg"; printf x)"
+  from_repo="${from_repo%x}"
 fi
 
 # Exact target=old-repo-relative pairs created by main's legacy install.sh.

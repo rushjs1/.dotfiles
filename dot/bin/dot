@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P && printf x)"
+script_dir="${script_dir%$'\nx'}"
 # shellcheck source=../lib/path.sh
 source "$script_dir/../lib/path.sh"
 
@@ -12,10 +13,6 @@ Usage: dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target 
 EOF
 }
 
-# Optional roots retired from every package under home/ that should still be
-# scanned during stale-link cleanup and unstow.
-RETIRED_ROOTS=()
-
 SKILL_ROOTS=(
   .agents/skills
   .claude/skills
@@ -23,18 +20,14 @@ SKILL_ROOTS=(
   .pi/agent/skills
 )
 
-# Derive managed app roots dynamically from all packages under $repo_dir/home/*
-# so adding a new app under .config/<app> works for both stow and unstow without
-# duplicating a hardcoded directory list.
-load_managed_roots() {
-  managed_roots=()
+# Derive non-.config managed roots (such as .local/share/fonts and macOS
+# Library/Application Support/Code/User) dynamically from home/*/.
+# Anything under .config is scanned directly without following directory symlinks.
+load_extra_roots() {
+  extra_roots=()
   local roots_file
   roots_file="$(mktemp "${TMPDIR:-/tmp}/dot-roots.XXXXXX")"
   local pkg_dir src rel root
-
-  for root in "${RETIRED_ROOTS[@]+"${RETIRED_ROOTS[@]}"}"; do
-    printf '%s\n' "$root" >> "$roots_file"
-  done
 
   for pkg_dir in "$repo_dir"/home/*; do
     [[ -d "$pkg_dir" ]] || continue
@@ -42,12 +35,9 @@ load_managed_roots() {
       rel="${src#"$pkg_dir"/}"
       [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
       [[ "$rel" == */* ]] || continue
+      [[ "$rel" == .config/* ]] && continue
 
       case "$rel" in
-        .config/*/*)
-          root="${rel#.config/}"
-          root=".config/${root%%/*}"
-          ;;
         .local/share/*/*)
           root="${rel#.local/share/}"
           root=".local/share/${root%%/*}"
@@ -70,7 +60,7 @@ load_managed_roots() {
   done
 
   while IFS= read -r root; do
-    [[ -n "$root" ]] && managed_roots+=("$root")
+    [[ -n "$root" ]] && extra_roots+=("$root")
   done < "$roots_file"
   rm -f -- "$roots_file"
 }
@@ -113,7 +103,28 @@ list_owned_config_links_nul() {
     fi
   done < <(find "$target" -maxdepth 1 -type l -print0 2>/dev/null)
 
-  for root in "${managed_roots[@]+"${managed_roots[@]}"}"; do
+  if is_real_dir_path "$target" ".config"; then
+    while IFS= read -r -d '' entry; do
+      rel="${entry#"$target"/}"
+      if is_owned_config_link "$rel"; then
+        if [[ "$only_stale" == "0" ]] || [[ ! -e "$entry" ]] || [[ -d "$entry" ]]; then
+          printf '%s\0' "$rel"
+        fi
+      fi
+    done < <(find "$target/.config" -type l -print0 2>/dev/null)
+  fi
+
+  for root in "${extra_roots[@]+"${extra_roots[@]}"}"; do
+    local root_parent
+    root_parent="$(dirname -- "$root")"
+    if [[ "$root_parent" == "." ]] || is_real_dir_path "$target" "$root_parent"; then
+      if [[ -L "$target/$root" ]] && is_owned_config_link "$root"; then
+        if [[ "$only_stale" == "0" ]] || [[ ! -e "$target/$root" ]] || [[ -d "$target/$root" ]]; then
+          printf '%s\0' "$root"
+        fi
+        continue
+      fi
+    fi
     is_real_dir_path "$target" "$root" || continue
     while IFS= read -r -d '' entry; do
       rel="${entry#"$target"/}"
@@ -431,10 +442,12 @@ if [[ ! -d "$target_arg" ]]; then
   exit 2
 fi
 
-repo_dir="$(CDPATH= cd -- "$script_dir/../.." && pwd -P)"
-target="$(CDPATH= cd -- "$target_arg" && pwd -P)"
+repo_dir="$(CDPATH= cd -- "$script_dir/../.." && pwd -P && printf x)"
+repo_dir="${repo_dir%$'\nx'}"
+target="$(CDPATH= cd -- "$target_arg" && pwd -P && printf x)"
+target="${target%$'\nx'}"
 
-load_managed_roots
+load_extra_roots
 load_selected_skills
 
 case "$command_name" in

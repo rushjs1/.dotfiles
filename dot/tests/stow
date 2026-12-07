@@ -352,14 +352,63 @@ ln -s "hop/../../own-repo/home/common/.ideavimrc" "$own_target/.ideavimrc"
 [[ -L "$own_target/.config/nvim/foreign-link" ]]
 [[ -L "$own_target/.ideavimrc" ]]
 
-# Embedded newline in target path works for both stow and unstow.
-nl_target="$scratch/line1
-line2"
-mkdir -p "$nl_target"
+# Embedded and trailing newlines in target path work without redirecting to a sibling dir.
+nl_sibling="$scratch/nl-target"
+nl_target="$scratch/nl-target
+"
+mkdir -p "$nl_sibling" "$nl_target"
 "$own_repo/dot/bin/dot" stow personal --target "$nl_target"
 [[ -L "$nl_target/.zshrc" ]]
+[[ -z "$(find "$nl_sibling" -type l -print)" ]]
 "$own_repo/dot/bin/dot" unstow personal --target "$nl_target"
 [[ ! -L "$nl_target/.zshrc" ]]
+
+nl_mid="$scratch/line1
+line2"
+mkdir -p "$nl_mid"
+"$own_repo/dot/bin/dot" stow personal --target "$nl_mid"
+[[ -L "$nl_mid/.zshrc" ]]
+"$own_repo/dot/bin/dot" unstow personal --target "$nl_mid"
+[[ ! -L "$nl_mid/.zshrc" ]]
+
+# Renaming an entire .config/<app> directory (including nested subdirs) prunes and unstows cleanly.
+ren_repo="$scratch/ren-repo"
+ren_target="$scratch/ren-target"
+mkdir -p "$ren_repo/dot/bin" "$ren_repo/dot/lib" "$ren_repo/home/common/.config/example/nested" "$ren_repo/home/full" "$ren_target"
+cp "$dot" "$ren_repo/dot/bin/dot"
+cp "$repo_dir/dot/lib/path.sh" "$ren_repo/dot/lib/path.sh"
+chmod +x "$ren_repo/dot/bin/dot"
+printf 'x\n' > "$ren_repo/home/common/.config/example/settings"
+printf 'y\n' > "$ren_repo/home/common/.config/example/nested/settings"
+"$ren_repo/dot/bin/dot" stow personal --target "$ren_target"
+mv "$ren_repo/home/common/.config/example" "$ren_repo/home/common/.config/renamed"
+"$ren_repo/dot/bin/dot" restow personal --target "$ren_target"
+[[ ! -L "$ren_target/.config/example/settings" ]]
+[[ ! -L "$ren_target/.config/example/nested/settings" ]]
+[[ -L "$ren_target/.config/renamed/settings" ]]
+[[ -L "$ren_target/.config/renamed/nested/settings" ]]
+"$ren_repo/dot/bin/dot" unstow personal --target "$ren_target"
+[[ -z "$(find "$ren_target" -type l -print)" ]]
+
+# File-to-directory replacement at the .config/<app> root path itself prunes and replaces cleanly.
+f2d_repo="$scratch/f2d-repo"
+f2d_target="$scratch/f2d-target"
+mkdir -p "$f2d_repo/dot/bin" "$f2d_repo/dot/lib" "$f2d_repo/home/common/.config" "$f2d_repo/home/full" "$f2d_target"
+cp "$dot" "$f2d_repo/dot/bin/dot"
+cp "$repo_dir/dot/lib/path.sh" "$f2d_repo/dot/lib/path.sh"
+chmod +x "$f2d_repo/dot/bin/dot"
+printf 'v1\n' > "$f2d_repo/home/common/.config/new-app"
+"$f2d_repo/dot/bin/dot" stow personal --target "$f2d_target"
+rm -f "$f2d_repo/home/common/.config/new-app"
+mkdir -p "$f2d_repo/home/common/.config/new-app"
+printf 'v2\n' > "$f2d_repo/home/common/.config/new-app/config"
+f2d_plan="$("$f2d_repo/dot/bin/dot" restow personal --dry-run --target "$f2d_target" 2>&1)"
+grep -qF 'PRUNE: .config/new-app' <<< "$f2d_plan"
+"$f2d_repo/dot/bin/dot" restow personal --target "$f2d_target"
+[[ -d "$f2d_target/.config/new-app" && ! -L "$f2d_target/.config/new-app" ]]
+assert_linked_to "$f2d_target/.config/new-app/config" "$f2d_repo/home/common/.config/new-app/config"
+"$f2d_repo/dot/bin/dot" unstow personal --target "$f2d_target"
+[[ -z "$(find "$f2d_target" -type l -print)" ]]
 
 # Symlinked ancestor directory is rejected by preflight without modifying target.
 anc_target="$scratch/anc-target"
