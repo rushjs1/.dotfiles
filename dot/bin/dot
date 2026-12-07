@@ -7,7 +7,7 @@ source "$script_dir/../lib/path.sh"
 
 usage() {
   cat <<'EOF'
-Usage: dot {stow|restow|unstow} {personal|omarchy} [--dry-run] [--target DIR]
+Usage: dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]
        dot migrate [--apply] [--target DIR] [--from DIR]
 EOF
 }
@@ -190,6 +190,11 @@ preflight_configs() {
 
 load_selected_skills() {
   selected_skills=()
+  if [[ "$profile" == "client" ]]; then
+    selected_skills=(handoffs incremental-commits simplification)
+    return 0
+  fi
+
   local skill_file skill_dir
   for skill_file in "$repo_dir"/skills/*/SKILL.md; do
     [[ -f "$skill_file" ]] || continue
@@ -385,6 +390,7 @@ shift
 case "$profile" in
   personal) packages=(common full) ;;
   omarchy) packages=(common full omarchy) ;;
+  client) packages=(common client) ;;
   *)
     printf 'Unknown profile: %s\n' "$profile" >&2
     exit 2

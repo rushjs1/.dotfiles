@@ -1,3 +1,5 @@
+local profile = require("john.profile")
+
 return {
   {
     "mason-org/mason.nvim",
@@ -17,7 +19,7 @@ return {
     version = "^2.0.0",
     dependencies = { "mason-org/mason.nvim", "neovim/nvim-lspconfig" },
     opts = {
-      ensure_installed = { "pyright", "gopls" },
+      ensure_installed = profile.full and { "pyright", "gopls" } or { "ts_ls", "lua_ls", "emmet_ls" },
       -- Server activation is managed explicitly in lspconfig.lua.
       automatic_enable = false,
     },

@@ -1,12 +1,6 @@
+local profile = require("john.profile")
+
 local parsers = {
-  "java",
-  "python",
-  "go",
-  "gomod",
-  "gowork",
-  "gosum",
-  "xml",
-  "properties",
   "json",
   "javascript",
   "typescript",
@@ -14,25 +8,77 @@ local parsers = {
   "yaml",
   "html",
   "css",
-  "prisma",
   "markdown",
   "markdown_inline",
-  "svelte",
-  "graphql",
   "bash",
   "lua",
   "vim",
   "dockerfile",
   "gitignore",
-  "php",
   "scss",
-  "vue",
   "vimdoc",
-  "blade",
-  "c",
-  "cpp",
-  "c_sharp",
 }
+
+local filetypes = {
+  "json",
+  "javascript",
+  "javascriptreact",
+  "typescript",
+  "typescriptreact",
+  "yaml",
+  "html",
+  "css",
+  "markdown",
+  "sh",
+  "bash",
+  "lua",
+  "vim",
+  "dockerfile",
+  "gitignore",
+  "scss",
+}
+
+if profile.full then
+  vim.list_extend(parsers, {
+    "java",
+    "python",
+    "go",
+    "gomod",
+    "gowork",
+    "gosum",
+    "xml",
+    "properties",
+    "prisma",
+    "svelte",
+    "graphql",
+    "php",
+    "vue",
+    "blade",
+    "c",
+    "cpp",
+    "c_sharp",
+  })
+
+  vim.list_extend(filetypes, {
+    "java",
+    "python",
+    "go",
+    "gomod",
+    "gowork",
+    "gosum",
+    "xml",
+    "jproperties",
+    "prisma",
+    "svelte",
+    "graphql",
+    "php",
+    "vue",
+    "blade",
+    "c",
+    "cpp",
+    "cs",
+  })
+end
 
 local function register_blade_parser()
   require("nvim-treesitter.parsers").blade = {
@@ -44,7 +90,7 @@ local function register_blade_parser()
   }
 end
 
-return {
+local spec = {
   "nvim-treesitter/nvim-treesitter",
   branch = "main",
   lazy = false,
@@ -53,13 +99,36 @@ return {
       error("nvim-treesitter requires the tree-sitter CLI. On macOS, run `brew install tree-sitter-cli`.")
     end
 
-    register_blade_parser()
+    if profile.full then
+      register_blade_parser()
+    end
     require("nvim-treesitter").install(parsers):wait(300000)
   end,
   dependencies = {
     "windwp/nvim-ts-autotag",
   },
-  init = function()
+  config = function()
+    if profile.full then
+      register_blade_parser()
+    end
+    require("nvim-treesitter").setup()
+    require("nvim-ts-autotag").setup()
+
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = filetypes,
+      callback = function(args)
+        local started = pcall(vim.treesitter.start, args.buf)
+
+        if started then
+          vim.bo[args.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+        end
+      end,
+    })
+  end,
+}
+
+if profile.full then
+  spec.init = function()
     vim.api.nvim_create_autocmd("User", {
       pattern = "TSUpdate",
       callback = function()
@@ -72,55 +141,7 @@ return {
         [".*%.blade%.php"] = "blade",
       },
     })
-  end,
-  config = function()
-    register_blade_parser()
-    require("nvim-treesitter").setup()
-    require("nvim-ts-autotag").setup()
+  end
+end
 
-    vim.api.nvim_create_autocmd("FileType", {
-      pattern = {
-        "java",
-        "python",
-        "go",
-        "gomod",
-        "gowork",
-        "gosum",
-        "xml",
-        "jproperties",
-        "json",
-        "javascript",
-        "javascriptreact",
-        "typescript",
-        "typescriptreact",
-        "yaml",
-        "html",
-        "css",
-        "prisma",
-        "markdown",
-        "svelte",
-        "graphql",
-        "sh",
-        "bash",
-        "lua",
-        "vim",
-        "dockerfile",
-        "gitignore",
-        "php",
-        "scss",
-        "vue",
-        "blade",
-        "c",
-        "cpp",
-        "cs",
-      },
-      callback = function(args)
-        local started = pcall(vim.treesitter.start, args.buf)
-
-        if started then
-          vim.bo[args.buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
-        end
-      end,
-    })
-  end,
-}
+return spec

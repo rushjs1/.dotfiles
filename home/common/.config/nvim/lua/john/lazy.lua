@@ -15,12 +15,9 @@ if not (vim.uv or vim.loop).fs_stat(lazypath) then
 end
 vim.opt.rtp:prepend(lazypath)
 
-require("lazy").setup({ { import = "john.plugins" }, { import = "john.plugins.lsp" } }, {
-  dev = {
-    path = "~/plugins",
-    patterns = { "rushjs1" },
-    fallback = true,
-  },
+local profile = require("john.profile")
+
+local lazy_opts = {
   checker = {
     enabled = true,
     notify = false,
@@ -28,4 +25,14 @@ require("lazy").setup({ { import = "john.plugins" }, { import = "john.plugins.ls
   change_detection = {
     notify = false,
   },
-})
+}
+
+if profile.full then
+  lazy_opts.dev = {
+    path = "~/plugins",
+    patterns = { "rushjs1" },
+    fallback = true,
+  }
+end
+
+require("lazy").setup({ { import = "john.plugins" }, { import = "john.plugins.lsp" } }, lazy_opts)

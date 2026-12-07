@@ -1,0 +1,102 @@
+{
+  "workbench.iconTheme": "material-icon-theme",
+  "editor.fontSize": 18,
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "editor.cursorSurroundingLines": 8,
+  "editor.lineNumbers": "relative",
+  "vim.insertModeKeyBindings": [
+    {
+      "before": ["j", "k"],
+      "after": ["<Esc>"]
+    }
+  ],
+  "vim.normalModeKeyBindings": [
+    {
+      "before": ["J"],
+      "after": ["<C-d>", "z", "z"]
+    },
+    {
+      "before": ["K"],
+      "after": ["<C-u>", "z", "z"]
+    },
+    {
+      "before": ["G"],
+      "after": ["G", "z", "z"]
+    },
+    {
+      "before": ["E"],
+      "after": ["e", "a"]
+    },
+    {
+      "before": ["r"],
+      "after": ["<C-r>"]
+    },
+    {
+      "before": ["<leader>", "p"],
+      "commands": ["workbench.action.showCommands"]
+    },
+    {
+      "before": ["<leader>", "w"],
+      "commands": ["workbench.action.files.save"]
+    },
+    {
+      "before": ["<leader>", "c", "c"],
+      "after": [":nohl", "<CR>"]
+    },
+    {
+      "before": ["<leader>", "e"],
+      "commands": ["workbench.action.toggleSidebarVisibility"]
+    },
+    {
+      "before": ["<leader>", "b"],
+      "commands": ["editor.action.jumpToBracket"]
+    },
+    {
+      "before": ["<leader>", "/"],
+      "commands": ["actions.find"]
+    },
+    {
+      "before": ["<leader>", "j"],
+      "commands": ["editor.emmet.action.matchTag"]
+    }
+  ],
+  "vim.visualModeKeyBindings": [
+    {
+      "before": ["m"],
+      "after": ["<Esc>"]
+    },
+    {
+      "before": ["J"],
+      "commands": ["editor.action.moveLinesDownAction"]
+    },
+    {
+      "before": ["K"],
+      "commands": ["editor.action.moveLinesUpAction"]
+    },
+    {
+      "before": ["n", "m"],
+      "commands": ["editor.action.blockComment"]
+    }
+  ],
+  "vim.leader": "<space>",
+  "vim.handleKeys": {
+    "<C-d>": true,
+    "<C-u>": true
+  },
+  "terminal.external.osxExec": "Ghostty.app",
+  "terminal.integrated.fontFamily": "MesloLGS Nerd Font",
+  "terminal.integrated.fontSize": 14,
+  "editor.semanticHighlighting.enabled": true,
+  "workbench.colorCustomizations": {
+    "[Darker+]": {
+      "editor.background": "#000000",
+      "sideBar.background": "#000000",
+      "activityBar.background": "#000000"
+    },
+    "statusBar.background": "#2d2c2c",
+    "statusBar.noFolderBackground": "#2d2c2c",
+    "statusBar.debuggingBackground": "#2d2c2c"
+  },
+  "workbench.colorTheme": "Darker+"
+}

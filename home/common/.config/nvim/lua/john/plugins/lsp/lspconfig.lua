@@ -79,10 +79,7 @@ return {
       },
     })
 
-    local MASON_ROOT = vim.fn.stdpath("data") .. "/mason"
-    local VUE_PKG = MASON_ROOT .. "/packages/vue-language-server"
-
-    local vue_language_server_path = VUE_PKG .. "/node_modules/@vue/language-server"
+    local profile = require("john.profile")
 
     vim.lsp.config("lua_ls", {
       capabilities = capabilities,
@@ -100,16 +97,22 @@ return {
       },
     })
 
-    vim.lsp.config("ts_ls", {
+    local ts_ls_config = {
       capabilities = capabilities,
-      filetypes = {
+    }
+
+    if profile.full then
+      local vue_language_server_path = vim.fn.stdpath("data")
+        .. "/mason/packages/vue-language-server/node_modules/@vue/language-server"
+
+      ts_ls_config.filetypes = {
         "javascript",
         "javascriptreact",
         "typescript",
         "typescriptreact",
         "vue",
-      },
-      init_options = {
+      }
+      ts_ls_config.init_options = {
         plugins = {
           {
             name = "@vue/typescript-plugin",
@@ -117,92 +120,100 @@ return {
             languages = { "javascript", "typescript", "vue" },
           },
         },
-      },
-    })
+      }
+    end
 
-    vim.lsp.config("vue_ls", {
-      capabilities = capabilities,
-      cmd = function(dispatchers, config)
-        local project_root = config.root_dir or vim.fn.getcwd()
-        local typescript_lib = vim.fs.find("node_modules/typescript/lib", {
-          path = project_root,
-          upward = true,
-          type = "directory",
-        })[1]
+    vim.lsp.config("ts_ls", ts_ls_config)
 
-        if not typescript_lib then
-          vim.notify(
-            "vue_ls requires TypeScript in the project. Install it with your package manager (for example, `npm install --save-dev typescript`).",
-            vim.log.levels.ERROR
-          )
-          return
-        end
+    local emmet_filetypes = {
+      "html",
+      "typescriptreact",
+      "javascriptreact",
+      "css",
+      "sass",
+      "scss",
+      "less",
+    }
 
-        return vim.lsp.rpc.start({ "vue-language-server", "--stdio", "--tsdk=" .. typescript_lib }, dispatchers)
-      end,
-    })
+    if profile.full then
+      vim.list_extend(emmet_filetypes, { "svelte", "vue", "blade" })
+    end
 
     vim.lsp.config("emmet_ls", {
       capabilities = capabilities,
-      filetypes = {
-        "html",
-        "typescriptreact",
-        "javascriptreact",
-        "css",
-        "sass",
-        "scss",
-        "less",
-        "svelte",
-        "vue",
-        "blade",
-      },
-    })
-
-    vim.lsp.config("tailwindcss", {
-      capabilities = capabilities,
-      filetypes = {
-        "html",
-        "typescriptreact",
-        "javascriptreact",
-        "vue",
-      },
-    })
-
-    vim.lsp.config("clangd", {
-      capabilities = capabilities,
-      filetypes = {
-        "c",
-        "cpp",
-        "objc",
-        "objcpp",
-      },
-    })
-
-    vim.lsp.config("pyright", {
-      capabilities = capabilities,
-    })
-
-    vim.lsp.config("gopls", {
-      capabilities = capabilities,
-    })
-
-    vim.lsp.config("jdtls", {
-      capabilities = capabilities,
-    })
-
-    vim.lsp.config("roslyn_ls", {
-      capabilities = capabilities,
+      filetypes = emmet_filetypes,
     })
 
     vim.lsp.enable("lua_ls")
     vim.lsp.enable("ts_ls")
-    vim.lsp.enable("vue_ls")
     vim.lsp.enable("emmet_ls")
-    vim.lsp.enable("tailwindcss")
-    vim.lsp.enable("clangd")
-    vim.lsp.enable("pyright")
-    vim.lsp.enable("gopls")
-    vim.lsp.enable("jdtls")
-    vim.lsp.enable("roslyn_ls")
+
+    if profile.full then
+      vim.lsp.config("vue_ls", {
+        capabilities = capabilities,
+        cmd = function(dispatchers, config)
+          local project_root = config.root_dir or vim.fn.getcwd()
+          local typescript_lib = vim.fs.find("node_modules/typescript/lib", {
+            path = project_root,
+            upward = true,
+            type = "directory",
+          })[1]
+
+          if not typescript_lib then
+            vim.notify(
+              "vue_ls requires TypeScript in the project. Install it with your package manager (for example, `npm install --save-dev typescript`).",
+              vim.log.levels.ERROR
+            )
+            return
+          end
+
+          return vim.lsp.rpc.start({ "vue-language-server", "--stdio", "--tsdk=" .. typescript_lib }, dispatchers)
+        end,
+      })
+
+      vim.lsp.config("tailwindcss", {
+        capabilities = capabilities,
+        filetypes = {
+          "html",
+          "typescriptreact",
+          "javascriptreact",
+          "vue",
+        },
+      })
+
+      vim.lsp.config("clangd", {
+        capabilities = capabilities,
+        filetypes = {
+          "c",
+          "cpp",
+          "objc",
+          "objcpp",
+        },
+      })
+
+      vim.lsp.config("pyright", {
+        capabilities = capabilities,
+      })
+
+      vim.lsp.config("gopls", {
+        capabilities = capabilities,
+      })
+
+      vim.lsp.config("jdtls", {
+        capabilities = capabilities,
+      })
+
+      vim.lsp.config("roslyn_ls", {
+        capabilities = capabilities,
+      })
+
+      vim.lsp.enable("vue_ls")
+      vim.lsp.enable("tailwindcss")
+      vim.lsp.enable("clangd")
+      vim.lsp.enable("pyright")
+      vim.lsp.enable("gopls")
+      vim.lsp.enable("jdtls")
+      vim.lsp.enable("roslyn_ls")
+    end
   end,
 }
