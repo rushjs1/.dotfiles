@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+dot="$repo_dir/dot/bin/dot"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-stow.XXXXXX")"
+trap 'rm -rf -- "$scratch"' EXIT
+
+assert_linked_to() {
+  local target_path="$1"
+  local expected_source="$2"
+  [[ -L "$target_path" ]] || {
+    printf 'Expected symlink at %s\n' "$target_path" >&2
+    exit 1
+  }
+  cmp -s "$expected_source" "$target_path" || {
+    printf 'Content mismatch: %s vs %s\n' "$target_path" "$expected_source" >&2
+    exit 1
+  }
+}
+
+# 1. Profile stow, dry-run, idempotency, and unstow (including spaces in target path).
+for profile in personal omarchy; do
+  target="$scratch/$profile home"
+  mkdir "$target"
+
+  "$dot" stow "$profile" --dry-run --target "$target" > "$scratch/$profile.plan" 2>&1
+  grep -qF 'LINK: .zshrc' "$scratch/$profile.plan"
+  [[ -z "$(ls -A "$target")" ]]
+
+  "$dot" stow "$profile" --target "$target"
+  "$dot" stow "$profile" --target "$target"
+
+  assert_linked_to "$target/.ideavimrc" "$repo_dir/home/common/.ideavimrc"
+  assert_linked_to "$target/.config/herdr/config.toml" "$repo_dir/home/common/.config/herdr/config.toml"
+  assert_linked_to "$target/.config/zsh/theme.zsh" "$repo_dir/home/common/.config/zsh/theme.zsh"
+  assert_linked_to "$target/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
+  assert_linked_to "$target/.config/nvim/lazy-lock.json" "$repo_dir/home/common/.config/nvim/lazy-lock.json"
+  assert_linked_to "$target/.zshrc" "$repo_dir/home/full/.zshrc"
+  assert_linked_to "$target/.wezterm.lua" "$repo_dir/home/full/.wezterm.lua"
+  assert_linked_to "$target/.config/ghostty/config" "$repo_dir/home/full/.config/ghostty/config"
+  [[ -d "$target/.config" && ! -L "$target/.config" ]]
+
+  for path in \
+    .config/ghostty/config.linux \
+    .config/hypr/bindings.lua \
+    .config/hypr/input.lua \
+    .config/omarchy/shell.json \
+    .config/zsh/config.linux \
+    .local/share/fonts/dotfiles-meslo.ttf; do
+    if [[ "$profile" == omarchy ]]; then
+      assert_linked_to "$target/$path" "$repo_dir/home/omarchy/$path"
+    else
+      [[ ! -e "$target/$path" && ! -L "$target/$path" ]]
+    fi
+  done
+
+  printf 'keep me\n' > "$target/.config/unmanaged"
+  "$dot" unstow "$profile" --target "$target"
+  [[ -z "$(find "$target" -type l -print)" ]]
+  [[ "$(cat "$target/.config/unmanaged")" == 'keep me' ]]
+  printf 'Passed %s profile\n' "$profile"
+done
+
+# 2. Conflict refusal for regular files and foreign symlinks.
+target="$scratch/conflicts"
+mkdir -p "$target/.config/omarchy"
+printf 'existing config\n' > "$target/.config/omarchy/shell.json"
+if "$dot" stow omarchy --target "$target" > "$scratch/conflict.log" 2>&1; then
+  printf 'Expected Stow to reject an existing regular file.\n' >&2
+  exit 1
+fi
+[[ "$(cat "$target/.config/omarchy/shell.json")" == 'existing config' ]]
+[[ -z "$(find "$target" -type l -print)" ]]
+
+printf 'existing shell\n' > "$scratch/old.zshrc"
+ln -s "$scratch/old.zshrc" "$target/.zshrc"
+if "$dot" stow personal --target "$target" > "$scratch/conflict.log" 2>&1; then
+  printf 'Expected Stow to reject a foreign symlink.\n' >&2
+  exit 1
+fi
+[[ "$(readlink "$target/.zshrc")" == "$scratch/old.zshrc" ]]
+[[ ! -e "$target/.ideavimrc" && ! -L "$target/.ideavimrc" ]]
+printf 'Passed conflict checks\n'
+
+# 3. Hostile .stowrc (--adopt) in BOTH HOME and CWD must not overwrite tracked files.
+fake_home="$scratch/rc-home"
+fake_cwd="$scratch/rc-cwd"
+rc_target="$scratch/rc-target"
+mkdir -p "$fake_home" "$fake_cwd" "$rc_target"
+printf -- '--adopt\n' > "$fake_home/.stowrc"
+printf -- '--adopt\n' > "$fake_cwd/.stowrc"
+printf 'LOCAL_ONLY_ZSHRC\n' > "$rc_target/.zshrc"
+orig_checksum="$(cksum < "$repo_dir/home/full/.zshrc")"
+
+if (
+  cd -- "$fake_cwd"
+  HOME="$fake_home" "$dot" stow personal --target "$rc_target" > "$scratch/rc.log" 2>&1
+); then
+  printf 'Expected dot stow to fail instead of adopting via .stowrc.\n' >&2
+  exit 1
+fi
+[[ "$(cksum < "$repo_dir/home/full/.zshrc")" == "$orig_checksum" ]]
+[[ "$(cat "$rc_target/.zshrc")" == 'LOCAL_ONLY_ZSHRC' ]]
+printf 'Passed .stowrc isolation checks\n'
+
+# 4. Finder .DS_Store files inside packages are ignored at top level and nested depths.
+ds_repo="$scratch/ds-repo"
+ds_target="$scratch/ds-target"
+mkdir -p "$ds_repo/dot/bin" "$ds_repo/home/common/.config/app" "$ds_repo/home/full" "$ds_target"
+cp "$dot" "$ds_repo/dot/bin/dot"
+chmod +x "$ds_repo/dot/bin/dot"
+printf 'ok\n' > "$ds_repo/home/common/.config/app/settings"
+printf 'junk\n' > "$ds_repo/home/common/.DS_Store"
+printf 'junk\n' > "$ds_repo/home/common/.config/app/.DS_Store"
+"$ds_repo/dot/bin/dot" stow personal --target "$ds_target"
+[[ -L "$ds_target/.config/app/settings" ]]
+[[ ! -e "$ds_target/.DS_Store" && ! -L "$ds_target/.DS_Store" ]]
+[[ ! -e "$ds_target/.config/app/.DS_Store" && ! -L "$ds_target/.config/app/.DS_Store" ]]
+printf 'Passed .DS_Store ignore checks\n'
+
+# 5. Zsh syntax and shared theme prompt behavior (clean/dirty Git + fnm detection).
+if command -v zsh >/dev/null 2>&1; then
+  zsh -n "$repo_dir/home/common/.config/zsh/theme.zsh"
+  zsh -n "$repo_dir/home/full/.zshrc"
+  zsh -n "$repo_dir/home/omarchy/.config/zsh/config.linux"
+
+  zsh_home="$scratch/zsh-home"
+  mkdir -p "$zsh_home/.fnm/node-versions/v22.14.0/installation/bin" "$zsh_home/repo"
+  printf '#!/bin/sh\nexit 0\n' > "$zsh_home/.fnm/node-versions/v22.14.0/installation/bin/node"
+  chmod +x "$zsh_home/.fnm/node-versions/v22.14.0/installation/bin/node"
+  git -C "$zsh_home/repo" init -q
+  git -C "$zsh_home/repo" config user.name Test
+  git -C "$zsh_home/repo" config user.email test@example.test
+  printf 'a\n' > "$zsh_home/repo/file"
+  git -C "$zsh_home/repo" add file
+  git -C "$zsh_home/repo" commit -q -m init
+
+  zsh_out="$(
+    HOME="$zsh_home" \
+    FNM_DIR="$zsh_home/.fnm" \
+    PATH="$zsh_home/.fnm/node-versions/v22.14.0/installation/bin:$PATH" \
+    ZSH_THEME_PLAIN=1 \
+    zsh -f -i -c '
+      source "$1"
+      cd "$2"
+      _zsh_theme_refresh
+      print -r -- "clean_dirty=${psvar[$_zsh_theme_git_dirty_slot]} node=${psvar[$_zsh_theme_node_slot]}"
+      print dirty >> file
+      _zsh_theme_refresh
+      print -r -- "dirty_flag=${psvar[$_zsh_theme_git_dirty_slot]}"
+    ' _ "$repo_dir/home/common/.config/zsh/theme.zsh" "$zsh_home/repo" 2>/dev/null
+  )"
+  grep -qF 'clean_dirty= node=node v22.14.0' <<< "$zsh_out"
+  grep -qF 'dirty_flag=1' <<< "$zsh_out"
+  printf 'Passed Zsh theme checks\n'
+fi
+
+# 6. Installer smoke checks (Omarchy package ordering + simulated macOS personal).
+inst_stubs="$scratch/inst-stubs"
+inst_log="$scratch/inst.log"
+mkdir -p "$inst_stubs"
+
+if [[ -r /etc/os-release ]] && (ID=""; source /etc/os-release && [[ "${ID:-}" == "omarchy" ]]); then
+  om_home="$scratch/inst-omarchy"
+  mkdir -p "$om_home"
+  cat > "$inst_stubs/omarchy" <<EOF
+#!/usr/bin/env bash
+printf 'omarchy %s\n' "\$*" >> "$inst_log"
+[[ ! -e "$om_home/.zshrc" ]] || { printf 'zshrc existed before omarchy pkg add!\n' >&2; exit 1; }
+EOF
+  cat > "$inst_stubs/fc-cache" <<EOF
+#!/usr/bin/env bash
+printf 'fc-cache %s\n' "\$*" >> "$inst_log"
+EOF
+  chmod +x "$inst_stubs/omarchy" "$inst_stubs/fc-cache"
+
+  HOME="$om_home" PATH="$inst_stubs:$PATH" "$repo_dir/install.sh" >/dev/null
+  grep -qF 'omarchy pkg add stow omarchy-zsh zsh-autosuggestions' "$inst_log"
+  grep -qF "fc-cache $om_home/.local/share/fonts" "$inst_log"
+  assert_linked_to "$om_home/.config/hypr/bindings.lua" "$repo_dir/home/omarchy/.config/hypr/bindings.lua"
+  assert_linked_to "$om_home/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
+fi
+
+mac_stubs="$scratch/mac-stubs"
+mac_home="$scratch/inst-mac-personal"
+mac_log="$scratch/mac.log"
+mkdir -p "$mac_stubs" "$mac_home/.nvm"
+cat > "$mac_stubs/uname" <<'EOF'
+#!/usr/bin/env bash
+printf 'Darwin\n'
+EOF
+cat > "$mac_stubs/brew" <<EOF
+#!/usr/bin/env bash
+printf 'brew %s\n' "\$*" >> "$mac_log"
+EOF
+cat > "$mac_home/.nvm/nvm.sh" <<EOF
+nvm() { printf 'nvm %s\n' "\$*" >> "$mac_log"; }
+EOF
+chmod +x "$mac_stubs/uname" "$mac_stubs/brew"
+
+HOME="$mac_home" PATH="$mac_stubs:$PATH" "$repo_dir/install.sh" >/dev/null
+grep -qF "brew bundle --no-upgrade --file=$repo_dir/packages/Brewfile.personal" "$mac_log"
+grep -qF 'nvm install --lts' "$mac_log"
+assert_linked_to "$mac_home/.zshrc" "$repo_dir/home/full/.zshrc"
+assert_linked_to "$mac_home/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
+printf 'Passed installer checks\n'

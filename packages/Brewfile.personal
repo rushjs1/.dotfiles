@@ -1,8 +1,12 @@
 # Command-line tools
+brew "colima"
 brew "fzf"
 brew "gh"
+brew "lazydocker"
+brew "lazygit"
 brew "neovim"
 brew "ripgrep"
+brew "stow"
 
 # Language tooling
 brew "composer"
@@ -20,6 +24,5 @@ cask "iterm2"
 cask "wezterm"
 
 # Shell
-brew "powerlevel10k"
 brew "zsh-autosuggestions"
 brew "zsh-syntax-highlighting"

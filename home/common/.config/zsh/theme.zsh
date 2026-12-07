@@ -55,6 +55,9 @@ _zsh_theme_refresh() {
     if [[ -n ${NVM_DIR:-} && $node_path == "${NVM_DIR:A}"/versions/node/*/bin/node ]]; then
       version_directory=${node_path:h:h}
       node_label=${version_directory:t}
+    elif [[ -n ${FNM_DIR:-} && $node_path == "${FNM_DIR:A}"/node-versions/*/installation/bin/node ]]; then
+      version_directory=${node_path:h:h:h}
+      node_label=${version_directory:t}
     fi
     if (( _zsh_theme_plain )); then
       psvar[_zsh_theme_node_slot]="node $node_label"

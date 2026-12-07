@@ -1,156 +1,112 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Check platform support before creating symlinks or installing anything.
+usage() {
+  printf '%s\n' 'Usage: ./install.sh [personal|omarchy]'
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" || "${1:-}" == "help" ]]; then
+  usage
+  exit 0
+fi
+
+if [[ $# -gt 1 ]]; then
+  usage >&2
+  exit 2
+fi
+
 INSTALL_OS="$(uname -s)"
+profile="${1:-}"
 
 case "$INSTALL_OS" in
-  Darwin) ;;
+  Darwin)
+    profile="${profile:-personal}"
+    if [[ "$profile" != "personal" ]]; then
+      printf 'Profile %s is not supported on macOS. Use personal.\n' "$profile" >&2
+      exit 2
+    fi
+    ;;
   Linux)
     if [[ ! -r /etc/os-release ]] || ! (
       ID=""
       source /etc/os-release &&
         [[ "${ID:-}" == "omarchy" ]]
     ); then
-      echo "Unsupported Linux distribution. This installer supports macOS and Omarchy." >&2
+      printf '%s\n' 'Unsupported Linux distribution. This installer supports macOS and Omarchy.' >&2
       exit 1
+    fi
+    profile="${profile:-omarchy}"
+    if [[ "$profile" != "omarchy" ]]; then
+      printf 'Profile %s is not supported on Omarchy. Use omarchy.\n' "$profile" >&2
+      exit 2
     fi
     ;;
   *)
-    echo "Unsupported operating system: $INSTALL_OS. This installer supports macOS and Omarchy." >&2
+    printf 'Unsupported operating system: %s. This installer supports macOS and Omarchy.\n' "$INSTALL_OS" >&2
     exit 1
     ;;
 esac
 
-DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BACKUP_DIR="$HOME/.dotfiles-backups/$(date +%Y%m%d-%H%M%S)"
+DOTFILES_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
-link_dotfile() {
-  local source="$1"
-  local target="$2"
-
-  mkdir -p "$(dirname "$target")"
-
-  if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
-    printf 'Already linked: %s\n' "$target"
-    return 0
-  fi
-
-  if [[ -e "$target" || -L "$target" ]]; then
-    local relative_target="${target#"$HOME"/}"
-    local backup_target="$BACKUP_DIR/$relative_target"
-
-    mkdir -p "$(dirname "$backup_target")"
-    mv "$target" "$backup_target"
-    printf 'Backed up: %s -> %s\n' "$target" "$backup_target"
-  fi
-
-  ln -s "$source" "$target"
-  printf 'Linked: %s -> %s\n' "$target" "$source"
-}
-
-ensure_real_directory() {
-  local target="$1"
-
-  if [[ -d "$target" && ! -L "$target" ]]; then
-    return 0
-  fi
-
-  if [[ -e "$target" || -L "$target" ]]; then
-    local relative_target="${target#"$HOME"/}"
-    local backup_target="$BACKUP_DIR/$relative_target"
-
-    mkdir -p "$(dirname "$backup_target")"
-    mv "$target" "$backup_target"
-    printf 'Backed up: %s -> %s\n' "$target" "$backup_target"
-  fi
-
-  mkdir -p "$target"
-  printf 'Created directory: %s\n' "$target"
-}
-
-echo "Creating symlinks"
-
-link_dotfile "$DOTFILES_DIR/.ideavimrc" "$HOME/.ideavimrc"
-link_dotfile "$DOTFILES_DIR/.gitconfig" "$HOME/.gitconfig"
-link_dotfile "$DOTFILES_DIR/ghostty/config" "$HOME/.config/ghostty/config"
-link_dotfile "$DOTFILES_DIR/herdr/config.toml" "$HOME/.config/herdr/config.toml"
-link_dotfile "$DOTFILES_DIR/nvim-lazy" "$HOME/.config/nvim"
-link_dotfile "$DOTFILES_DIR/.zshrc" "$HOME/.zshrc"
-link_dotfile "$DOTFILES_DIR/.wezterm.lua" "$HOME/.wezterm.lua"
-
-ensure_real_directory "$HOME/.agents/skills"
-ensure_real_directory "$HOME/.claude/skills"
-ensure_real_directory "$HOME/.pi/agent/skills"
-
-for skill_file in "$DOTFILES_DIR"/skills/*/SKILL.md; do
-  skill_dir="$(dirname "$skill_file")"
-  skill_name="$(basename "$skill_dir")"
-
-  link_dotfile "$skill_dir" "$HOME/.agents/skills/$skill_name"
-  link_dotfile "$skill_dir" "$HOME/.claude/skills/$skill_name"
-  link_dotfile "$skill_dir" "$HOME/.pi/agent/skills/$skill_name"
-done
-
-if [[ "$INSTALL_OS" == "Linux" ]]; then
-  link_dotfile "$DOTFILES_DIR/omarchy/shell.json" "$HOME/.config/omarchy/shell.json"
-  link_dotfile "$DOTFILES_DIR/hypr/bindings.lua" "$HOME/.config/hypr/bindings.lua"
-  link_dotfile "$DOTFILES_DIR/hypr/input.lua" "$HOME/.config/hypr/input.lua"
-  link_dotfile "$DOTFILES_DIR/ghostty/config.linux" "$HOME/.config/ghostty/config.linux"
-  link_dotfile "$DOTFILES_DIR/zsh/config.linux" "$HOME/.config/zsh/config.linux"
-  link_dotfile "$DOTFILES_DIR/assets/mesloNerdFont.ttf" "$HOME/.local/share/fonts/dotfiles-meslo.ttf"
-
+if [[ "$profile" == "omarchy" ]]; then
+  # Install Stow and shell plugins before linking ~/.zshrc so the shell loads cleanly.
+  omarchy pkg add stow omarchy-zsh zsh-autosuggestions
+  "$DOTFILES_DIR/dot/bin/dot" restow omarchy
   fc-cache "$HOME/.local/share/fonts"
-
-  omarchy pkg add omarchy-zsh zsh-autosuggestions
-
-  if [[ ! -d "$HOME/.local/share/powerlevel10k" ]]; then
-    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$HOME/.local/share/powerlevel10k"
-  fi
-
-  echo "Completed"
+  printf '%s\n' 'Completed'
   exit 0
 fi
 
 if ! command -v brew >/dev/null 2>&1; then
-  echo "Installing Homebrew"
+  if [[ -x "/opt/homebrew/bin/brew" ]]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [[ -x "/usr/local/bin/brew" ]]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  fi
+fi
+
+if ! command -v brew >/dev/null 2>&1; then
+  printf '%s\n' 'Installing Homebrew'
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-else
-  echo "Homebrew is already installed"
+  if [[ -x "/opt/homebrew/bin/brew" ]]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [[ -x "/usr/local/bin/brew" ]]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  fi
 fi
 
-if [[ -x "/opt/homebrew/bin/brew" ]]; then
-  eval "$(/opt/homebrew/bin/brew shellenv)"
-elif [[ -x "/usr/local/bin/brew" ]]; then
-  eval "$(/usr/local/bin/brew shellenv)"
+printf 'Installing Homebrew packages (%s)\n' "$profile"
+bundle_failed=0
+brew bundle --no-upgrade --file="$DOTFILES_DIR/packages/Brewfile.$profile" || bundle_failed=1
+
+if ! command -v stow >/dev/null 2>&1; then
+  printf '%s\n' 'GNU Stow did not install, so no settings were linked. Fix the errors above and rerun.' >&2
+  exit 1
 fi
 
-echo "Installing Homebrew packages"
-brew bundle --file="$DOTFILES_DIR/Brewfile"
+"$DOTFILES_DIR/dot/bin/dot" restow "$profile"
 
 export NVM_DIR="$HOME/.nvm"
 NVM_VERSION="v0.40.4"
 
 if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
-  echo "Installing NVM $NVM_VERSION"
+  printf 'Installing NVM %s\n' "$NVM_VERSION"
   curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" |
     PROFILE=/dev/null bash
-else
-  echo "NVM is already installed"
 fi
 
+# shellcheck disable=SC1091
 source "$NVM_DIR/nvm.sh"
 nvm install --lts
 nvm alias default 'lts/*'
 
 if [[ "${INSTALL_VALET:-0}" == "1" ]]; then
-  echo "Installing Valet"
-
+  printf '%s\n' 'Installing Valet'
   composer global require laravel/valet
   valet install
 
   DEFAULT_SITES_DIR="$HOME/sites"
-
   if [[ -z "${SITES_DIR:-}" && -t 0 ]]; then
     read -r -p "Where should Valet park sites? [$DEFAULT_SITES_DIR] " sites_dir_input
     SITES_DIR="${sites_dir_input:-$DEFAULT_SITES_DIR}"
@@ -159,13 +115,17 @@ if [[ "${INSTALL_VALET:-0}" == "1" ]]; then
   fi
 
   mkdir -p "$SITES_DIR"
-
   (
     cd "$SITES_DIR"
     valet park
   )
 else
-  echo "Skipping Valet install. Run with INSTALL_VALET=1 to enable it."
+  printf '%s\n' 'Skipping Valet install. Run with INSTALL_VALET=1 to enable it.'
 fi
 
-echo "Completed"
+if ((bundle_failed)); then
+  printf '%s\n' 'Some Homebrew packages did not install. Settings are linked; fix the errors above and rerun.' >&2
+  exit 1
+fi
+
+printf '%s\n' 'Completed'

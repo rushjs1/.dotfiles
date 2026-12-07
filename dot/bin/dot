@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  printf '%s\n' 'Usage: dot {stow|restow|unstow} {personal|omarchy} [--dry-run] [--target DIR]'
+}
+
+if [[ $# -eq 0 ]]; then
+  usage >&2
+  exit 2
+fi
+
+case "$1" in
+  help|--help|-h)
+    usage
+    exit 0
+    ;;
+  stow|restow|unstow)
+    command_name="$1"
+    shift
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac
+
+if [[ $# -lt 1 ]]; then
+  usage >&2
+  exit 2
+fi
+
+profile="$1"
+shift
+
+case "$profile" in
+  personal) packages=(common full) ;;
+  omarchy) packages=(common full omarchy) ;;
+  *)
+    printf 'Unknown profile: %s\n' "$profile" >&2
+    exit 2
+    ;;
+esac
+
+dry_run=0
+target_arg="$HOME"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run|-n)
+      dry_run=1
+      shift
+      ;;
+    --target)
+      if [[ $# -lt 2 ]]; then
+        printf 'Missing directory for --target\n' >&2
+        exit 2
+      fi
+      target_arg="$2"
+      shift 2
+      ;;
+    --target=*)
+      target_arg="${1#--target=}"
+      shift
+      ;;
+    *)
+      printf 'Unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ ! -d "$target_arg" ]]; then
+  printf 'Target must be an existing directory: %s\n' "$target_arg" >&2
+  exit 2
+fi
+
+if ! command -v stow >/dev/null 2>&1; then
+  printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
+  exit 1
+fi
+
+repo_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+target="$(CDPATH= cd -- "$target_arg" && pwd -P)"
+
+stow_args=(
+  --dir="$repo_dir/home"
+  --target="$target"
+  --no-folding
+  '--ignore=(^|/)\.DS_Store$'
+)
+
+if ((dry_run)); then
+  stow_args+=(--simulate --verbose)
+fi
+
+case "$command_name" in
+  stow) stow_args+=(--stow) ;;
+  restow) stow_args+=(--restow) ;;
+  unstow) stow_args+=(--delete) ;;
+esac
+
+stow_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/dot-stow.XXXXXX")"
+trap 'rm -rf -- "$stow_sandbox"' EXIT
+
+# Isolate GNU Stow from ambient ./.stowrc, ~/.stowrc, and ~/.stow-global-ignore
+# so an inherited --adopt option can never overwrite tracked files.
+(
+  cd -- "$stow_sandbox"
+  HOME="$stow_sandbox" stow "${stow_args[@]}" "${packages[@]}"
+)
