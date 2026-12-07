@@ -107,8 +107,9 @@ printf 'Passed .stowrc isolation checks\n'
 # 4. Finder .DS_Store files inside packages are ignored at top level and nested depths.
 ds_repo="$scratch/ds-repo"
 ds_target="$scratch/ds-target"
-mkdir -p "$ds_repo/dot/bin" "$ds_repo/home/common/.config/app" "$ds_repo/home/full" "$ds_target"
+mkdir -p "$ds_repo/dot/bin" "$ds_repo/dot/lib" "$ds_repo/home/common/.config/app" "$ds_repo/home/full" "$ds_target"
 cp "$dot" "$ds_repo/dot/bin/dot"
+cp "$repo_dir/dot/lib/path.sh" "$ds_repo/dot/lib/path.sh"
 chmod +x "$ds_repo/dot/bin/dot"
 printf 'ok\n' > "$ds_repo/home/common/.config/app/settings"
 printf 'junk\n' > "$ds_repo/home/common/.DS_Store"
@@ -205,3 +206,191 @@ grep -qF 'nvm install --lts' "$mac_log"
 assert_linked_to "$mac_home/.zshrc" "$repo_dir/home/full/.zshrc"
 assert_linked_to "$mac_home/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
 printf 'Passed installer checks\n'
+
+# 7. Exact ownership: whole-directory renames, cross-package moves, dynamic roots,
+#    file-to-directory restow, partial-restow prevention, hop/.. safety, and newlines.
+own_repo="$scratch/own-repo"
+own_target="$scratch/own-target"
+mkdir -p \
+  "$own_repo/dot/bin" \
+  "$own_repo/dot/lib" \
+  "$own_repo/home/common/.config/nvim/olddir" \
+  "$own_repo/home/common/.config/herdr" \
+  "$own_repo/home/common/.config/example" \
+  "$own_repo/home/full/.config/ghostty" \
+  "$own_repo/home/omarchy/.config/ghostty" \
+  "$own_target" \
+  "$scratch/shared-hop"
+cp "$dot" "$own_repo/dot/bin/dot"
+cp "$repo_dir/dot/lib/path.sh" "$own_repo/dot/lib/path.sh"
+chmod +x "$own_repo/dot/bin/dot"
+printf 'old\n' > "$own_repo/home/common/.config/nvim/olddir/old.lua"
+printf 'herdr\n' > "$own_repo/home/common/.config/herdr/config.toml"
+printf 'example\n' > "$own_repo/home/common/.config/example/settings"
+printf 'idea\n' > "$own_repo/home/common/.ideavimrc"
+printf 'move\n' > "$own_repo/home/full/.config/ghostty/move.conf"
+printf 'base\n' > "$own_repo/home/full/.config/ghostty/config"
+printf 'zsh\n' > "$own_repo/home/full/.zshrc"
+printf 'linux\n' > "$own_repo/home/omarchy/.config/ghostty/config.linux"
+
+"$own_repo/dot/bin/dot" stow omarchy --target "$own_target"
+
+# Create manual bookmark into repo + foreign dangling link.
+ln -s "$own_repo/home/full/retired-note" "$own_target/.config/nvim/my-notes"
+ln -s "/nonexistent/foreign-target" "$own_target/.config/nvim/foreign-link"
+
+# Rename whole parent dir, move file full -> common, replace herdr file with dir,
+# and remove omarchy's config.linux so it becomes a dangling sibling-package link.
+mkdir -p "$own_repo/home/common/.config/nvim/newdir" "$own_repo/home/common/.config/ghostty"
+mv "$own_repo/home/common/.config/nvim/olddir/old.lua" "$own_repo/home/common/.config/nvim/newdir/new.lua"
+rmdir "$own_repo/home/common/.config/nvim/olddir"
+mv "$own_repo/home/full/.config/ghostty/move.conf" "$own_repo/home/common/.config/ghostty/move.conf"
+rm -f "$own_repo/home/common/.config/herdr/config.toml"
+mkdir -p "$own_repo/home/common/.config/herdr/config.toml"
+printf 'nested\n' > "$own_repo/home/common/.config/herdr/config.toml/sub.toml"
+rm -f "$own_repo/home/omarchy/.config/ghostty/config.linux"
+
+# Dry-run restow previews prune without mutating (even across file-to-directory change).
+plan_out="$("$own_repo/dot/bin/dot" restow personal --dry-run --target "$own_target" 2>&1)"
+grep -qF 'PRUNE: .config/nvim/olddir/old.lua' <<< "$plan_out"
+grep -qF 'PRUNE: .config/herdr/config.toml' <<< "$plan_out"
+[[ -L "$own_target/.config/nvim/olddir/old.lua" ]]
+[[ -L "$own_target/.config/herdr/config.toml" ]]
+
+# Live restow cleans renames, cross-package move, and file-to-dir replacement while
+# preserving bookmark, foreign dangling link, and omarchy's dangling sibling link.
+"$own_repo/dot/bin/dot" restow personal --target "$own_target"
+[[ ! -L "$own_target/.config/nvim/olddir/old.lua" ]]
+[[ -L "$own_target/.config/nvim/newdir/new.lua" ]]
+assert_linked_to "$own_target/.config/ghostty/move.conf" "$own_repo/home/common/.config/ghostty/move.conf"
+assert_linked_to "$own_target/.config/herdr/config.toml/sub.toml" "$own_repo/home/common/.config/herdr/config.toml/sub.toml"
+[[ -L "$own_target/.config/nvim/my-notes" ]]
+[[ -L "$own_target/.config/nvim/foreign-link" ]]
+[[ -L "$own_target/.config/ghostty/config.linux" ]]
+
+# Partial-restow prevention: absolute symlink at .zshrc fails preflight BEFORE pruning stale .ideavimrc.
+rm -f "$own_repo/home/common/.ideavimrc"
+rm -f "$own_target/.zshrc"
+ln -s "$own_repo/home/full/.zshrc" "$own_target/.zshrc"
+if "$own_repo/dot/bin/dot" restow personal --target "$own_target" > "$scratch/partial.log" 2>&1; then
+  printf 'Expected absolute symlink at .zshrc to fail restow preflight.\n' >&2
+  exit 1
+fi
+[[ -L "$own_target/.ideavimrc" ]]
+rm -f "$own_target/.zshrc"
+"$own_repo/dot/bin/dot" restow personal --target "$own_target"
+[[ ! -L "$own_target/.ideavimrc" ]]
+
+# hop/.. across a symlink is NOT classified as owned and survives unstow.
+ln -s "$scratch/shared-hop" "$own_target/hop"
+ln -s "hop/../../own-repo/home/common/.ideavimrc" "$own_target/.ideavimrc"
+
+# Unstow removes dynamic .config/example too while preserving omarchy, bookmarks, foreign, and hop/.. links.
+"$own_repo/dot/bin/dot" unstow personal --target "$own_target"
+[[ ! -L "$own_target/.config/example/settings" ]]
+[[ ! -L "$own_target/.config/nvim/newdir/new.lua" ]]
+[[ ! -L "$own_target/.config/ghostty/config" ]]
+[[ -L "$own_target/.config/ghostty/config.linux" ]]
+[[ -L "$own_target/.config/nvim/my-notes" ]]
+[[ -L "$own_target/.config/nvim/foreign-link" ]]
+[[ -L "$own_target/.ideavimrc" ]]
+
+# Embedded newline in target path works for both stow and unstow.
+nl_target="$scratch/line1
+line2"
+mkdir -p "$nl_target"
+"$own_repo/dot/bin/dot" stow personal --target "$nl_target"
+[[ -L "$nl_target/.zshrc" ]]
+"$own_repo/dot/bin/dot" unstow personal --target "$nl_target"
+[[ ! -L "$nl_target/.zshrc" ]]
+
+# Symlinked ancestor directory is rejected by preflight without modifying target.
+anc_target="$scratch/anc-target"
+mkdir -p "$anc_target/.config" "$scratch/ext-nvim"
+ln -s "$scratch/ext-nvim" "$anc_target/.config/nvim"
+if "$own_repo/dot/bin/dot" stow personal --target "$anc_target" > "$scratch/anc.log" 2>&1; then
+  printf 'Expected symlinked ancestor directory to fail preflight.\n' >&2
+  exit 1
+fi
+[[ -z "$(ls -A "$scratch/ext-nvim")" ]]
+printf 'Passed exact ownership and rename checks\n'
+
+# 8. Legacy migration: dangling gitconfig preserving work.local, nested client links,
+#    legacy skills detachment, --from worktree support, and symlinked-parent protection.
+mig_old_repo="$scratch/mig-old-checkout"
+mig_new_repo="$scratch/mig-new-worktree"
+mig_target="$scratch/mig-target"
+mig_shared="$scratch/mig-shared-hypr"
+mkdir -p \
+  "$mig_old_repo/nvim-lazy" \
+  "$mig_old_repo/skills/github-personal" \
+  "$mig_old_repo/work-env/home/.config/nvim/lua/john/core" \
+  "$mig_old_repo/work-env/home/.agents/skills/handoffs" \
+  "$mig_new_repo/dot/bin" \
+  "$mig_new_repo/dot/lib" \
+  "$mig_new_repo/home/common/.config/nvim/lua/john/core" \
+  "$mig_new_repo/home/full" \
+  "$mig_shared" \
+  "$mig_target/.config/nvim/lua/john" \
+  "$mig_target/.agents/skills/handoffs"
+cp "$dot" "$repo_dir/dot/bin/dot-migrate" "$mig_new_repo/dot/bin/"
+cp "$repo_dir/dot/lib/path.sh" "$mig_new_repo/dot/lib/path.sh"
+chmod +x "$mig_new_repo/dot/bin/dot" "$mig_new_repo/dot/bin/dot-migrate"
+printf 'init\n' > "$mig_new_repo/home/common/.config/nvim/init.lua"
+printf 'core\n' > "$mig_new_repo/home/common/.config/nvim/lua/john/core/init.lua"
+printf 'zsh\n' > "$mig_new_repo/home/full/.zshrc"
+printf '# skill\n' > "$mig_old_repo/skills/github-personal/SKILL.md"
+printf '# handoffs\n' > "$mig_old_repo/work-env/home/.agents/skills/handoffs/SKILL.md"
+printf 'old-core\n' > "$mig_old_repo/work-env/home/.config/nvim/lua/john/core/init.lua"
+
+# Simulate in-place upgrade where tracked .gitconfig was already deleted (dangling link!)
+# while private ~/.gitconfig.work.local still exists.
+ln -s "$mig_old_repo/.gitconfig" "$mig_target/.gitconfig"
+cat > "$mig_target/.gitconfig.work.local" <<'EOF'
+[user]
+	name = Legacy Work
+	email = legacy-work@example.test
+EOF
+ln -s "$mig_old_repo/.zshrc" "$mig_target/.zshrc"
+ln -s "$mig_old_repo/skills/github-personal" "$mig_target/.agents/skills/github-personal"
+ln -s "$mig_old_repo/work-env/home/.config/nvim/lua/john/core/init.lua" \
+  "$mig_target/.config/nvim/lua/john/core/init.lua" 2>/dev/null || {
+  mkdir -p "$mig_target/.config/nvim/lua/john/core"
+  ln -s "$mig_old_repo/work-env/home/.config/nvim/lua/john/core/init.lua" \
+    "$mig_target/.config/nvim/lua/john/core/init.lua"
+}
+ln -s "$mig_old_repo/work-env/home/.agents/skills/handoffs/SKILL.md" \
+  "$mig_target/.agents/skills/handoffs/SKILL.md"
+# Symlinked ~/.config/hypr pointing to a shared dir containing a matching bindings.lua link.
+ln -s "$mig_old_repo/hypr/bindings.lua" "$mig_shared/bindings.lua"
+ln -s "$mig_shared" "$mig_target/.config/hypr"
+
+# Dry run with --from leaves everything untouched.
+dry_mig="$("$mig_new_repo/dot/bin/dot" migrate --from "$mig_old_repo" --target "$mig_target")"
+grep -qF 'WOULD MATERIALIZE LOCAL FILE' <<< "$dry_mig"
+grep -qF 'WOULD BACK UP AND DETACH: .config/nvim/lua/john/core/init.lua' <<< "$dry_mig"
+grep -qF 'WOULD BACK UP AND DETACH: .agents/skills/github-personal' <<< "$dry_mig"
+grep -qF 'parent symlink or non-directory: .config/hypr' <<< "$dry_mig"
+[[ -L "$mig_target/.gitconfig" && -L "$mig_target/.zshrc" ]]
+
+# Apply with --from preserves legacy work identity, cleans nested client links and
+# legacy skills, removes now-empty handoffs dir, and does NOT touch mig_shared/bindings.lua.
+"$mig_new_repo/dot/bin/dot" migrate --apply --from "$mig_old_repo" --target "$mig_target" >/dev/null 2>&1
+[[ -f "$mig_target/.gitconfig" && ! -L "$mig_target/.gitconfig" ]]
+[[ "$(HOME="$mig_target" XDG_CONFIG_HOME="$mig_target/.config" GIT_CONFIG_NOSYSTEM=1 env -u GIT_CONFIG_GLOBAL git config --get user.email)" == 'legacy-work@example.test' ]]
+[[ ! -L "$mig_target/.zshrc" ]]
+[[ ! -L "$mig_target/.agents/skills/github-personal" ]]
+[[ ! -e "$mig_target/.agents/skills/handoffs" ]]
+[[ ! -L "$mig_target/.config/nvim/lua/john/core/init.lua" ]]
+[[ -L "$mig_shared/bindings.lua" ]]
+
+backup_root="$(find "$mig_target/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ "$(readlink "$backup_root/.gitconfig")" == "$mig_old_repo/.gitconfig" ]]
+[[ "$(readlink "$backup_root/.zshrc")" == "$mig_old_repo/.zshrc" ]]
+[[ "$(readlink "$backup_root/.agents/skills/github-personal")" == "$mig_old_repo/skills/github-personal" ]]
+[[ "$(readlink "$backup_root/.config/nvim/lua/john/core/init.lua")" == "$mig_old_repo/work-env/home/.config/nvim/lua/john/core/init.lua" ]]
+
+"$mig_new_repo/dot/bin/dot" stow personal --target "$mig_target"
+assert_linked_to "$mig_target/.zshrc" "$mig_new_repo/home/full/.zshrc"
+assert_linked_to "$mig_target/.config/nvim/lua/john/core/init.lua" "$mig_new_repo/home/common/.config/nvim/lua/john/core/init.lua"
+printf 'Passed migration helper checks\n'

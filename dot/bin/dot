@@ -1,8 +1,227 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=../lib/path.sh
+source "$script_dir/../lib/path.sh"
+
 usage() {
-  printf '%s\n' 'Usage: dot {stow|restow|unstow} {personal|omarchy} [--dry-run] [--target DIR]'
+  cat <<'EOF'
+Usage: dot {stow|restow|unstow} {personal|omarchy} [--dry-run] [--target DIR]
+       dot migrate [--apply] [--target DIR] [--from DIR]
+EOF
+}
+
+# Optional roots retired from every package under home/ that should still be
+# scanned during stale-link cleanup and unstow.
+RETIRED_ROOTS=()
+
+# Derive managed app roots dynamically from all packages under $repo_dir/home/*
+# so adding a new app under .config/<app> works for both stow and unstow without
+# duplicating a hardcoded directory list.
+load_managed_roots() {
+  managed_roots=()
+  local roots_file
+  roots_file="$(mktemp "${TMPDIR:-/tmp}/dot-roots.XXXXXX")"
+  local pkg_dir src rel root
+
+  for root in "${RETIRED_ROOTS[@]+"${RETIRED_ROOTS[@]}"}"; do
+    printf '%s\n' "$root" >> "$roots_file"
+  done
+
+  for pkg_dir in "$repo_dir"/home/*; do
+    [[ -d "$pkg_dir" ]] || continue
+    while IFS= read -r -d '' src; do
+      rel="${src#"$pkg_dir"/}"
+      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
+      [[ "$rel" == */* ]] || continue
+
+      case "$rel" in
+        .config/*/*)
+          root="${rel#.config/}"
+          root=".config/${root%%/*}"
+          ;;
+        .local/share/*/*)
+          root="${rel#.local/share/}"
+          root=".local/share/${root%%/*}"
+          ;;
+        "Library/Application Support/"*/*/*)
+          root="${rel#Library/Application Support/}"
+          local app="${root%%/*}"
+          local rest="${root#*/}"
+          root="Library/Application Support/$app/${rest%%/*}"
+          ;;
+        *)
+          root="${rel%%/*}"
+          ;;
+      esac
+
+      if ! grep -Fxq -- "$root" "$roots_file"; then
+        printf '%s\n' "$root" >> "$roots_file"
+      fi
+    done < <(find "$pkg_dir" \( -type f -o -type l \) -print0)
+  done
+
+  while IFS= read -r root; do
+    [[ -n "$root" ]] && managed_roots+=("$root")
+  done < "$roots_file"
+  rm -f -- "$roots_file"
+}
+
+# Return 0 if target/$rel_path is a relative Stow symlink owned by one of the
+# currently selected packages.
+is_owned_config_link() {
+  local rel_path="$1"
+  local full_path="$target/$rel_path"
+  [[ -L "$full_path" ]] || return 1
+
+  local pkg
+  for pkg in "${packages[@]}"; do
+    if link_points_to "$full_path" "$repo_dir/home/$pkg/$rel_path" 1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Return 0 if target/$rel_path is an owned config link whose source was deleted
+# or replaced by a directory (--no-folding only ever links non-directory leaves).
+is_stale_config_link() {
+  local rel_path="$1"
+  local full_path="$target/$rel_path"
+  is_owned_config_link "$rel_path" && { [[ ! -e "$full_path" ]] || [[ -d "$full_path" ]]; }
+}
+
+# Print NUL-delimited target-relative paths of owned config links.
+list_owned_config_links_nul() {
+  local only_stale="$1"
+  local entry rel root
+
+  while IFS= read -r -d '' entry; do
+    rel="${entry#"$target"/}"
+    if is_owned_config_link "$rel"; then
+      if [[ "$only_stale" == "0" ]] || [[ ! -e "$entry" ]] || [[ -d "$entry" ]]; then
+        printf '%s\0' "$rel"
+      fi
+    fi
+  done < <(find "$target" -maxdepth 1 -type l -print0 2>/dev/null)
+
+  for root in "${managed_roots[@]+"${managed_roots[@]}"}"; do
+    is_real_dir_path "$target" "$root" || continue
+    while IFS= read -r -d '' entry; do
+      rel="${entry#"$target"/}"
+      if is_owned_config_link "$rel"; then
+        if [[ "$only_stale" == "0" ]] || [[ ! -e "$entry" ]] || [[ -d "$entry" ]]; then
+          printf '%s\0' "$rel"
+        fi
+      fi
+    done < <(find "$target/$root" -type l -print0 2>/dev/null)
+  done
+}
+
+# Validate all desired config targets before mutating anything.
+preflight_configs() {
+  local allow_dangling_owned="$1"
+  local conflicts=0
+  local seen_file
+  seen_file="$(mktemp "${TMPDIR:-/tmp}/dot-seen.XXXXXX")"
+  local pkg pkg_root src rel dest expected bad_anc
+
+  for pkg in "${packages[@]}"; do
+    pkg_root="$repo_dir/home/$pkg"
+    [[ -d "$pkg_root" ]] || {
+      printf 'Missing package directory: %s\n' "$pkg_root" >&2
+      rm -f -- "$seen_file"
+      return 1
+    }
+
+    while IFS= read -r -d '' src; do
+      rel="${src#"$pkg_root"/}"
+      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
+
+      if grep -Fxq -- "$rel" "$seen_file"; then
+        printf 'Conflict: duplicate target path across selected packages: %s\n' "$rel" >&2
+        conflicts=1
+        continue
+      fi
+      printf '%s\n' "$rel" >> "$seen_file"
+
+      if bad_anc="$(find_bad_ancestor "$target" "$rel")"; then
+        if [[ "$allow_dangling_owned" == "1" ]] && is_stale_config_link "$bad_anc"; then
+          # Restow will prune this stale owned symlink before creating the new directory.
+          continue
+        fi
+        if [[ -L "$target/$bad_anc" ]]; then
+          printf 'Conflict: parent path is a symlink: %s -> %s\n' "$target/$bad_anc" "$(readlink "$target/$bad_anc")" >&2
+        else
+          printf 'Conflict: parent path is not a directory: %s\n' "$target/$bad_anc" >&2
+        fi
+        conflicts=1
+        continue
+      fi
+
+      dest="$target/$rel"
+      expected="$repo_dir/home/$pkg/$rel"
+      if [[ -L "$dest" ]]; then
+        if ! link_points_to "$dest" "$expected" 1; then
+          if [[ "$allow_dangling_owned" == "1" ]] && is_stale_config_link "$rel"; then
+            continue
+          fi
+          printf 'Conflict: symlink points elsewhere: %s -> %s\n' "$dest" "$(readlink "$dest")" >&2
+          conflicts=1
+        fi
+      elif [[ -e "$dest" ]]; then
+        printf 'Conflict: existing target path: %s\n' "$dest" >&2
+        conflicts=1
+      fi
+    done < <(find "$pkg_root" \( -type f -o -type l \) -print0)
+  done
+
+  rm -f -- "$seen_file"
+  return "$conflicts"
+}
+
+run_stow_create() {
+  local stow_sandbox
+  stow_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/dot-stow.XXXXXX")"
+  local stow_args=(
+    --dir="$repo_dir/home"
+    --target="$target"
+    --no-folding
+    '--ignore=(^|/)\.DS_Store$'
+  )
+  if ((dry_run)); then
+    stow_args+=(--simulate --verbose)
+  fi
+  stow_args+=(--stow)
+
+  local rc=0
+  # Isolate GNU Stow from ambient ./.stowrc, ~/.stowrc, and ~/.stow-global-ignore
+  # so an inherited --adopt option can never overwrite tracked files.
+  (
+    cd -- "$stow_sandbox"
+    HOME="$stow_sandbox" stow "${stow_args[@]}" "${packages[@]}"
+  ) || rc=$?
+  rm -rf -- "$stow_sandbox"
+  return "$rc"
+}
+
+# Preview planned links when restow --dry-run has unpruned dangling owned links
+# that would cause Stow's live-filesystem simulation to abort.
+print_restow_dry_run_links() {
+  local pkg pkg_root src rel dest expected
+  for pkg in "${packages[@]}"; do
+    pkg_root="$repo_dir/home/$pkg"
+    while IFS= read -r -d '' src; do
+      rel="${src#"$pkg_root"/}"
+      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
+      dest="$target/$rel"
+      expected="$repo_dir/home/$pkg/$rel"
+      if ! link_points_to "$dest" "$expected" 1; then
+        printf 'LINK: %s => %s\n' "$rel" "$expected"
+      fi
+    done < <(find "$pkg_root" \( -type f -o -type l \) -print0)
+  done
 }
 
 if [[ $# -eq 0 ]]; then
@@ -14,6 +233,10 @@ case "$1" in
   help|--help|-h)
     usage
     exit 0
+    ;;
+  migrate)
+    shift
+    exec "$script_dir/dot-migrate" "$@"
     ;;
   stow|restow|unstow)
     command_name="$1"
@@ -76,37 +299,48 @@ if [[ ! -d "$target_arg" ]]; then
   exit 2
 fi
 
-if ! command -v stow >/dev/null 2>&1; then
-  printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
-  exit 1
-fi
-
-repo_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+repo_dir="$(CDPATH= cd -- "$script_dir/../.." && pwd -P)"
 target="$(CDPATH= cd -- "$target_arg" && pwd -P)"
 
-stow_args=(
-  --dir="$repo_dir/home"
-  --target="$target"
-  --no-folding
-  '--ignore=(^|/)\.DS_Store$'
-)
-
-if ((dry_run)); then
-  stow_args+=(--simulate --verbose)
-fi
+load_managed_roots
 
 case "$command_name" in
-  stow) stow_args+=(--stow) ;;
-  restow) stow_args+=(--restow) ;;
-  unstow) stow_args+=(--delete) ;;
+  stow)
+    command -v stow >/dev/null 2>&1 || {
+      printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
+      exit 1
+    }
+    preflight_configs 0
+    run_stow_create
+    ;;
+  restow)
+    command -v stow >/dev/null 2>&1 || {
+      printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
+      exit 1
+    }
+    preflight_configs 1
+    pruned_any=0
+    while IFS= read -r -d '' stale_rel; do
+      pruned_any=1
+      if ((dry_run)); then
+        printf 'PRUNE: %s\n' "$stale_rel"
+      elif is_stale_config_link "$stale_rel"; then
+        rm -- "$target/$stale_rel"
+      fi
+    done < <(list_owned_config_links_nul 1)
+    if ((dry_run && pruned_any)); then
+      print_restow_dry_run_links
+    else
+      run_stow_create
+    fi
+    ;;
+  unstow)
+    while IFS= read -r -d '' owned_rel; do
+      if ((dry_run)); then
+        printf 'UNLINK: %s\n' "$owned_rel"
+      elif is_owned_config_link "$owned_rel"; then
+        rm -- "$target/$owned_rel"
+      fi
+    done < <(list_owned_config_links_nul 0)
+    ;;
 esac
-
-stow_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/dot-stow.XXXXXX")"
-trap 'rm -rf -- "$stow_sandbox"' EXIT
-
-# Isolate GNU Stow from ambient ./.stowrc, ~/.stowrc, and ~/.stow-global-ignore
-# so an inherited --adopt option can never overwrite tracked files.
-(
-  cd -- "$stow_sandbox"
-  HOME="$stow_sandbox" stow "${stow_args[@]}" "${packages[@]}"
-)
