@@ -10,6 +10,7 @@ usage() {
   cat <<'EOF'
 Usage: dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]
        dot migrate [--apply] [--target DIR] [--from DIR]
+       dot export DIR
 EOF
 }
 
@@ -379,6 +380,10 @@ case "$1" in
   migrate)
     shift
     exec "$script_dir/dot-migrate" "$@"
+    ;;
+  export)
+    shift
+    exec "$script_dir/dot-export" "$@"
     ;;
   stow|restow|unstow)
     command_name="$1"

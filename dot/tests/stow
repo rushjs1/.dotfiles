@@ -731,3 +731,71 @@ LUA
   fi
   printf 'Passed Neovim profile checks\n'
 fi
+
+# 12. Client export: refuses a dirty checkout, writes a self-contained tree with only client files,
+#     and that tree links into an empty home with plain Stow the way its install.sh does.
+export_repo="$scratch/export repo"
+mkdir -p "$export_repo"
+git -C "$export_repo" init -q
+printf 'stale\n' > "$export_repo/stale.txt"
+git -C "$export_repo" add stale.txt
+git -C "$export_repo" -c user.name=t -c user.email=t@example.com commit -q -m init
+
+printf 'wip\n' > "$export_repo/wip.txt"
+if "$dot" export "$export_repo" >/dev/null 2>&1; then
+  printf 'Expected export to refuse a checkout with uncommitted changes.\n' >&2
+  exit 1
+fi
+[[ -f "$export_repo/stale.txt" ]]
+rm "$export_repo/wip.txt"
+
+"$dot" export "$export_repo" > "$scratch/export.out"
+grep -qF 'D stale.txt' "$scratch/export.out"
+[[ -d "$export_repo/.git" && ! -e "$export_repo/stale.txt" ]]
+cmp -s "$repo_dir/packages/Brewfile.client" "$export_repo/Brewfile"
+cmp -s "$repo_dir/exports/client/install.sh" "$export_repo/install.sh"
+cmp -s "$repo_dir/exports/client/README.md" "$export_repo/README.md"
+[[ -x "$export_repo/install.sh" ]]
+cmp -s "$repo_dir/home/client/.zshrc" "$export_repo/home/.zshrc"
+cmp -s "$repo_dir/home/client/.config/nvim/lua/john/lazy.lua" "$export_repo/home/.config/nvim/lua/john/lazy.lua"
+cmp -s "$repo_dir/home/common/.config/nvim/init.lua" "$export_repo/home/.config/nvim/init.lua"
+for path in .config/dotfiles .gemini .pi .wezterm.lua .config/nvim/lua/john/extras .config/nvim/after; do
+  [[ ! -e "$export_repo/home/$path" ]] || {
+    printf 'Export should not contain %s\n' "$path" >&2
+    exit 1
+  }
+done
+if grep -rlE 'john\.extras|vue_ls|blade|rushjs1/(diffstream|peek-css|nuxt-goto)' "$export_repo/home"; then
+  printf 'Export contains full-profile Neovim settings.\n' >&2
+  exit 1
+fi
+
+for allowed in handoffs incremental-commits simplification; do
+  [[ -f "$export_repo/home/.agents/skills/$allowed/SKILL.md" && ! -L "$export_repo/home/.agents/skills/$allowed" ]]
+  [[ "$(readlink "$export_repo/home/.claude/skills/$allowed")" == "../../.agents/skills/$allowed" ]]
+done
+links="$(find "$export_repo/home" -type l | sort)"
+expected_links="$(printf '%s\n' handoffs incremental-commits simplification | sed "s|^|$export_repo/home/.claude/skills/|")"
+[[ "$links" == "$expected_links" ]] || {
+  printf 'Unexpected symlinks in export:\n%s\n' "$links" >&2
+  exit 1
+}
+
+export_home="$scratch/export home"
+mkdir -p "$export_home/.agents/skills" "$export_home/.claude/skills"
+(cd "$scratch" && HOME="$scratch" stow --dir="$export_repo" --target="$export_home" home)
+cmp -s "$repo_dir/skills/handoffs/SKILL.md" "$export_home/.claude/skills/handoffs/SKILL.md"
+cmp -s "$repo_dir/home/common/.config/nvim/init.lua" "$export_home/.config/nvim/init.lua"
+
+"$dot" export "$export_repo" > /dev/null 2>&1 && {
+  printf 'Expected a second export to refuse the uncommitted first export.\n' >&2
+  exit 1
+}
+git -C "$export_repo" add -A
+git -C "$export_repo" -c user.name=t -c user.email=t@example.com commit -q -m export
+"$dot" export "$export_repo" > /dev/null
+[[ -z "$(git -C "$export_repo" status --porcelain)" ]] || {
+  printf 'Re-exporting an unchanged repository should produce no changes.\n' >&2
+  exit 1
+}
+printf 'Passed client export checks\n'

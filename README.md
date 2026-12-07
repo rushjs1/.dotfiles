@@ -7,8 +7,9 @@ GNU Stow links configuration files from `home/` into your home directory. `dot/b
 ```text
 ~/.dotfiles/
 	dot/
-		bin/dot               # link, restow, unstow, and migrate entrypoint
+		bin/dot               # link, restow, unstow, migrate, and export entrypoint
 		bin/dot-migrate       # one-time migration helper for legacy symlinks
+		bin/dot-export        # writes the client profile into a standalone repository
 		lib/path.sh           # shared path and symlink ownership checks
 		tests/stow            # automated Stow, Git, Zsh, skill, installer, and Neovim tests
 	home/
@@ -21,6 +22,7 @@ GNU Stow links configuration files from `home/` into your home directory. `dot/b
 		Brewfile.personal     # personal Mac dependencies
 		Brewfile.client       # minimal client Mac dependencies
 	examples/git/             # local Git identity templates (personal, work, both)
+	exports/client/           # install.sh and README.md for the exported client repository
 	install.sh                # platform bootstrap wrapper
 ```
 
@@ -83,6 +85,16 @@ On a fresh Omarchy installation, stock default files may already exist at paths 
 	mkdir -p "$backup/.config/ghostty" "$backup/.config/hypr" "$backup/.config/omarchy"
 	# Move only the conflicting stock files you reviewed, then run ./install.sh.
 ```
+
+## Update the client repository
+
+The client Mac clones [dotfiles-minimal](https://github.com/rushjs1/dotfiles-minimal), a separate public repository with none of this repository's history. `dot export` rebuilds it from the `client` profile:
+
+```bash
+	dot/bin/dot export ~/dotfiles-minimal
+```
+
+The target must be the root of a Git checkout with no uncommitted changes. `dot export` links the `client` profile into a temporary folder, copies the real files into `home/`, and replaces everything in the target except `.git`. It leaves out the Git fragment and the Gemini and Pi skill folders, and links `.claude/skills` to `.agents/skills`. `Brewfile` comes from `packages/Brewfile.client`, and `install.sh` and `README.md` come from `exports/client/`. Review the result with `git -C ~/dotfiles-minimal diff`, then commit and push it yourself.
 
 ## Migrate an existing machine
 
