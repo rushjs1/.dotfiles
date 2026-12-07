@@ -1,0 +1,122 @@
+# Dotfiles
+
+GNU Stow links configuration files from `home/` into your home directory. `dot/bin/dot` selects the Stow packages and links canonical agent skills from `skills/`. `install.sh` installs platform packages and runs `dot restow`.
+
+## Repository layout
+
+```text
+~/.dotfiles/
+	dot/
+		bin/dot               # link, restow, unstow, and migrate entrypoint
+		bin/dot-migrate       # one-time migration helper for legacy symlinks
+		lib/path.sh           # shared path and symlink ownership checks
+		tests/stow            # automated Stow, Git, Zsh, skill, installer, and Neovim tests
+	home/
+		common/               # shared IdeaVim, Herdr, Zsh theme, Git fragment, shared Neovim
+		full/                 # personal Mac & Omarchy shell, WezTerm, Ghostty, full Neovim overlay
+		client/               # minimal Mac shell (fnm), Ghostty, VS Code, client Neovim overlay
+		omarchy/              # Omarchy Linux shell/Ghostty overrides, Hyprland, shell.json, Meslo font
+	skills/                   # canonical agent skill directories
+	packages/
+		Brewfile.personal     # personal Mac dependencies
+		Brewfile.client       # minimal client Mac dependencies
+	examples/git/             # local Git identity templates (personal, work, both)
+	install.sh                # platform bootstrap wrapper
+```
+
+## Profiles
+
+| Profile | Stow packages | Agent skills | Intended machine |
+| --- | --- | --- | --- |
+| `personal` | `common`, `full` | All directories under `skills/` | Personal MacBook Pro |
+| `omarchy` | `common`, `full`, `omarchy` | All directories under `skills/` | Omarchy Linux miniPC |
+| `client` | `common`, `client` | `handoffs`, `incremental-commits`, `simplification` | Minimal client or work Mac |
+
+Use one profile per home directory. Switching profiles requires running `dot unstow` on the old profile before running `dot stow` on the new profile.
+
+All three profiles share one Neovim tree under `home/common/.config/nvim`. `home/full` and `home/client` supply `lua/john/profile.lua` (`full = true` or `full = false`) and a profile-specific `lazy-lock.json`. Full-only plugin specs and Blade queries live under `home/full/.config/nvim`.
+
+Each selected skill directory under `skills/` is linked directly into four real parent directories: `~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills`, and `~/.pi/agent/skills`. Sibling skills installed by other tools stay untouched.
+
+## Link or preview files
+
+Install GNU Stow with `brew install stow` on macOS or `omarchy pkg add stow` on Omarchy.
+
+Preview what a profile will link without creating directories or modifying files:
+
+```bash
+	dot/bin/dot stow omarchy --dry-run
+```
+
+Apply links, prune stale owned links after file or directory renames, or remove owned links:
+
+```bash
+	dot/bin/dot stow omarchy
+	dot/bin/dot restow omarchy
+	dot/bin/dot unstow omarchy
+```
+
+Pass `--target DIR` to run any command against another directory, such as a temporary folder:
+
+```bash
+	target="$(mktemp -d)"
+	dot/bin/dot stow client --target "$target"
+	dot/bin/dot unstow client --target "$target"
+```
+
+`dot/bin/dot` runs GNU Stow inside an empty temporary directory with an isolated `HOME` so ambient `~/.stowrc` or `./.stowrc` files (including `--adopt`) cannot modify tracked files. Finder `.DS_Store` files are ignored. Existing regular files, foreign symlinks, and symlinked parent directories fail preflight before any file changes.
+
+## Bootstrap a new machine
+
+Run `./install.sh` to install packages and link the matching profile:
+
+```bash
+	./install.sh            # defaults to omarchy on Omarchy, personal on macOS
+	./install.sh client     # minimal Mac packages (Brewfile.client) and client links
+```
+
+On a fresh Omarchy installation, stock default files may already exist at paths this repository manages (such as `~/.config/ghostty/config`, `~/.config/hypr/bindings.lua`, `~/.config/hypr/input.lua`, and `~/.config/omarchy/shell.json`). `dot` refuses to overwrite existing files. Preview conflicts first and move aside any stock defaults you want replaced:
+
+```bash
+	dot/bin/dot stow omarchy --dry-run
+	backup="$HOME/.dotfiles-backups/stock-omarchy-$(date +%Y%m%d-%H%M%S)"
+	mkdir -p "$backup/.config/ghostty" "$backup/.config/hypr" "$backup/.config/omarchy"
+	# Move only the conflicting stock files you reviewed, then run ./install.sh.
+```
+
+## Migrate an existing machine
+
+If this machine was linked by the previous `install.sh` or `client-env`'s `work-env/install.sh`, preview the legacy symlinks first:
+
+```bash
+	dot/bin/dot migrate
+```
+
+If you are running `dot` from a linked worktree or a new checkout path, pass `--from` with the previous checkout path:
+
+```bash
+	dot/bin/dot migrate --from ~/.dotfiles
+```
+
+Back up and detach verified legacy symlinks, then apply the Stow profile:
+
+```bash
+	dot/bin/dot migrate --apply
+	dot/bin/dot stow omarchy
+```
+
+`dot migrate --apply` moves each verified legacy symlink (including legacy skill links and nested `work-env/home` links) into `~/.dotfiles-backups/stow-migration-<timestamp>/` preserving its home-relative path and link target for rollback. If `~/.gitconfig` was a legacy symlink, migration backs up the symlink and writes a real local `~/.gitconfig` (preserving any existing `~/.gitconfig.work.local` include when the old link is dangling after an in-place upgrade). Regular files and foreign symlinks are left untouched and listed for manual review.
+
+## Configure personal or work Git identities
+
+Git identity is independent of the machine profile. Keep `~/.gitconfig` as a real local file so `git config --global` never modifies this repository.
+
+Every profile links shared defaults to `~/.config/dotfiles/git.inc`. Follow [`examples/git/README.md`](examples/git/README.md) to configure **personal only**, **work only**, or **both** (personal default with `~/work/` override).
+
+## Run tests
+
+From the repository root, run:
+
+```bash
+	dot/tests/stow
+```

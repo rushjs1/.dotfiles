@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: ./install.sh [personal|omarchy]'
+  printf '%s\n' 'Usage: ./install.sh [personal|omarchy|client]'
 }
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" || "${1:-}" == "help" ]]; then
@@ -21,10 +21,13 @@ profile="${1:-}"
 case "$INSTALL_OS" in
   Darwin)
     profile="${profile:-personal}"
-    if [[ "$profile" != "personal" ]]; then
-      printf 'Profile %s is not supported on macOS. Use personal.\n' "$profile" >&2
-      exit 2
-    fi
+    case "$profile" in
+      personal|client) ;;
+      *)
+        printf 'Profile %s is not supported on macOS. Use personal or client.\n' "$profile" >&2
+        exit 2
+        ;;
+    esac
     ;;
   Linux)
     if [[ ! -r /etc/os-release ]] || ! (
@@ -67,6 +70,10 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 
 if ! command -v brew >/dev/null 2>&1; then
+  if [[ "$profile" == "client" ]]; then
+    printf '%s\n' 'Homebrew is not installed. Install it from https://brew.sh, then run this script again.' >&2
+    exit 1
+  fi
   printf '%s\n' 'Installing Homebrew'
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
   if [[ -x "/opt/homebrew/bin/brew" ]]; then
@@ -87,40 +94,42 @@ fi
 
 "$DOTFILES_DIR/dot/bin/dot" restow "$profile"
 
-export NVM_DIR="$HOME/.nvm"
-NVM_VERSION="v0.40.4"
+if [[ "$profile" == "personal" ]]; then
+  export NVM_DIR="$HOME/.nvm"
+  NVM_VERSION="v0.40.4"
 
-if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
-  printf 'Installing NVM %s\n' "$NVM_VERSION"
-  curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" |
-    PROFILE=/dev/null bash
-fi
-
-# shellcheck disable=SC1091
-source "$NVM_DIR/nvm.sh"
-nvm install --lts
-nvm alias default 'lts/*'
-
-if [[ "${INSTALL_VALET:-0}" == "1" ]]; then
-  printf '%s\n' 'Installing Valet'
-  composer global require laravel/valet
-  valet install
-
-  DEFAULT_SITES_DIR="$HOME/sites"
-  if [[ -z "${SITES_DIR:-}" && -t 0 ]]; then
-    read -r -p "Where should Valet park sites? [$DEFAULT_SITES_DIR] " sites_dir_input
-    SITES_DIR="${sites_dir_input:-$DEFAULT_SITES_DIR}"
-  else
-    SITES_DIR="${SITES_DIR:-$DEFAULT_SITES_DIR}"
+  if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+    printf 'Installing NVM %s\n' "$NVM_VERSION"
+    curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" |
+      PROFILE=/dev/null bash
   fi
 
-  mkdir -p "$SITES_DIR"
-  (
-    cd "$SITES_DIR"
-    valet park
-  )
-else
-  printf '%s\n' 'Skipping Valet install. Run with INSTALL_VALET=1 to enable it.'
+  # shellcheck disable=SC1091
+  source "$NVM_DIR/nvm.sh"
+  nvm install --lts
+  nvm alias default 'lts/*'
+
+  if [[ "${INSTALL_VALET:-0}" == "1" ]]; then
+    printf '%s\n' 'Installing Valet'
+    composer global require laravel/valet
+    valet install
+
+    DEFAULT_SITES_DIR="$HOME/sites"
+    if [[ -z "${SITES_DIR:-}" && -t 0 ]]; then
+      read -r -p "Where should Valet park sites? [$DEFAULT_SITES_DIR] " sites_dir_input
+      SITES_DIR="${sites_dir_input:-$DEFAULT_SITES_DIR}"
+    else
+      SITES_DIR="${SITES_DIR:-$DEFAULT_SITES_DIR}"
+    fi
+
+    mkdir -p "$SITES_DIR"
+    (
+      cd "$SITES_DIR"
+      valet park
+    )
+  else
+    printf '%s\n' 'Skipping Valet install. Run with INSTALL_VALET=1 to enable it.'
+  fi
 fi
 
 if ((bundle_failed)); then

@@ -221,6 +221,11 @@ EOF
   grep -qF "fc-cache $om_home/.local/share/fonts" "$inst_log"
   assert_linked_to "$om_home/.config/hypr/bindings.lua" "$repo_dir/home/omarchy/.config/hypr/bindings.lua"
   assert_linked_to "$om_home/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
+
+  if HOME="$om_home" PATH="$inst_stubs:$PATH" "$repo_dir/install.sh" client >/dev/null 2>&1; then
+    printf 'Expected install.sh client to fail on Omarchy.\n' >&2
+    exit 1
+  fi
 fi
 
 mac_stubs="$scratch/mac-stubs"
@@ -245,6 +250,18 @@ grep -qF "brew bundle --no-upgrade --file=$repo_dir/packages/Brewfile.personal" 
 grep -qF 'nvm install --lts' "$mac_log"
 assert_linked_to "$mac_home/.zshrc" "$repo_dir/home/full/.zshrc"
 assert_linked_to "$mac_home/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
+
+# Simulated macOS client path: uses Brewfile.client, skips NVM, links client profile and 3 skills.
+mac_client_home="$scratch/inst-mac-client"
+mkdir -p "$mac_client_home"
+: > "$mac_log"
+HOME="$mac_client_home" PATH="$mac_stubs:$PATH" "$repo_dir/install.sh" client >/dev/null
+grep -qF "brew bundle --no-upgrade --file=$repo_dir/packages/Brewfile.client" "$mac_log"
+assert_linked_to "$mac_client_home/.zshrc" "$repo_dir/home/client/.zshrc"
+[[ ! -e "$mac_client_home/.nvm" ]]
+[[ ! -e "$mac_client_home/.wezterm.lua" ]]
+[[ -L "$mac_client_home/.agents/skills/handoffs" ]]
+[[ ! -e "$mac_client_home/.agents/skills/github-personal" ]]
 printf 'Passed installer checks\n'
 
 # 7. Exact ownership: whole-directory renames, cross-package moves, dynamic roots,
@@ -430,9 +447,18 @@ backup_root="$(find "$mig_target/.dotfiles-backups" -mindepth 1 -maxdepth 1 -typ
 [[ "$(readlink "$backup_root/.agents/skills/github-personal")" == "$mig_old_repo/skills/github-personal" ]]
 [[ "$(readlink "$backup_root/.config/nvim/lua/john/core/init.lua")" == "$mig_old_repo/work-env/home/.config/nvim/lua/john/core/init.lua" ]]
 
+# Migrating a home that had legacy personal skills and then stowing client leaves no personal skills behind.
 "$mig_new_repo/dot/bin/dot" stow personal --target "$mig_target"
 assert_linked_to "$mig_target/.zshrc" "$mig_new_repo/home/full/.zshrc"
 assert_linked_to "$mig_target/.config/nvim/lua/john/core/init.lua" "$mig_new_repo/home/common/.config/nvim/lua/john/core/init.lua"
+
+mig_client_target="$scratch/mig-client-target"
+mkdir -p "$mig_client_target/.agents/skills"
+ln -s "$repo_dir/skills/github-personal" "$mig_client_target/.agents/skills/github-personal"
+"$dot" migrate --apply --target "$mig_client_target" >/dev/null 2>&1
+"$dot" stow client --target "$mig_client_target"
+[[ -L "$mig_client_target/.agents/skills/handoffs" ]]
+[[ ! -e "$mig_client_target/.agents/skills/github-personal" ]]
 printf 'Passed migration helper checks\n'
 
 # 9. Git identity templates (personal, work, both), Omarchy XDG precedence,
