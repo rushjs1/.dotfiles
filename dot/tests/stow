@@ -758,7 +758,8 @@ export_repo="$scratch/export repo"
 mkdir -p "$export_repo"
 git -C "$export_repo" init -q
 printf 'stale\n' > "$export_repo/stale.txt"
-git -C "$export_repo" add stale.txt
+printf 'local.env\n' > "$export_repo/.gitignore"
+git -C "$export_repo" add stale.txt .gitignore
 git -C "$export_repo" -c user.name=t -c user.email=t@example.com commit -q -m init
 
 printf 'wip\n' > "$export_repo/wip.txt"
@@ -767,7 +768,90 @@ if "$dot" export "$export_repo" >/dev/null 2>&1; then
   exit 1
 fi
 [[ -f "$export_repo/stale.txt" ]]
+
+# Refusing untracked files must not depend on status.showUntrackedFiles.
+git -C "$export_repo" config status.showUntrackedFiles no
+if "$dot" export "$export_repo" >/dev/null 2>&1; then
+  printf 'Expected export to refuse untracked files even when status.showUntrackedFiles=no.\n' >&2
+  exit 1
+fi
+[[ -f "$export_repo/wip.txt" && -f "$export_repo/stale.txt" ]]
+git -C "$export_repo" config --unset status.showUntrackedFiles
 rm "$export_repo/wip.txt"
+
+# Ignored files must also be refused before export deletes everything outside .git.
+printf 'secret=1\n' > "$export_repo/local.env"
+if "$dot" export "$export_repo" >/dev/null 2>&1; then
+  printf 'Expected export to refuse a checkout containing ignored files.\n' >&2
+  exit 1
+fi
+[[ -f "$export_repo/local.env" && -f "$export_repo/stale.txt" ]]
+rm "$export_repo/local.env"
+
+# Tracked files hidden from git status by assume-unchanged or skip-worktree must be refused.
+for index_flag in --assume-unchanged --skip-worktree; do
+  git -C "$export_repo" update-index "$index_flag" stale.txt
+  printf 'local-edit\n' > "$export_repo/stale.txt"
+  if "$dot" export "$export_repo" >/dev/null 2>&1; then
+    printf 'Expected export to refuse a checkout with %s entries.\n' "$index_flag" >&2
+    exit 1
+  fi
+  [[ "$(cat "$export_repo/stale.txt")" == "local-edit" ]]
+  git -C "$export_repo" update-index "--no-${index_flag#--}" stale.txt
+  git -C "$export_repo" checkout -- stale.txt
+done
+
+# Checkouts with submodules must be refused because submodule ignored files can be invisible.
+sub_src="$scratch/export sub src"
+sub_repo="$scratch/export with sub"
+mkdir -p "$sub_src" "$sub_repo"
+git -C "$sub_src" init -q
+printf 'ignored.local\n' > "$sub_src/.gitignore"
+git -C "$sub_src" add .gitignore
+git -C "$sub_src" -c user.name=t -c user.email=t@example.com commit -q -m sub
+git -C "$sub_repo" init -q
+git -C "$sub_repo" -c protocol.file.allow=always submodule add -q "$sub_src" sub
+git -C "$sub_repo" -c user.name=t -c user.email=t@example.com commit -q -m add-sub
+printf 'sub-secret\n' > "$sub_repo/sub/ignored.local"
+if "$dot" export "$sub_repo" >/dev/null 2>&1; then
+  printf 'Expected export to refuse a checkout containing Git submodules.\n' >&2
+  exit 1
+fi
+[[ -f "$sub_repo/sub/ignored.local" ]]
+rm -rf "$sub_src" "$sub_repo"
+
+# A failed git ls-files index read must abort export before clearing the target.
+real_git="$(command -v git)"
+ls_fail_bin="$scratch/export ls-files fail bin"
+mkdir -p "$ls_fail_bin"
+cat > "$ls_fail_bin/git" <<STUB
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [[ "\$arg" == "ls-files" ]]; then
+    exit 128
+  fi
+done
+exec "$real_git" "\$@"
+STUB
+chmod +x "$ls_fail_bin/git"
+if PATH="$ls_fail_bin:$PATH" "$dot" export "$export_repo" >/dev/null 2>&1; then
+  printf 'Expected export to abort when git ls-files fails.\n' >&2
+  exit 1
+fi
+[[ -f "$export_repo/stale.txt" ]]
+rm -rf "$ls_fail_bin"
+
+# A target path ending in a newline must never resolve to a clean sibling checkout.
+export_repo_nl="${export_repo}"$'\n'
+mkdir -p "$export_repo_nl"
+printf 'keep-nl\n' > "$export_repo_nl/keep.txt"
+if "$dot" export "$export_repo_nl" >/dev/null 2>&1; then
+  printf 'Expected export to refuse a trailing-newline directory instead of hitting its sibling.\n' >&2
+  exit 1
+fi
+[[ -f "$export_repo/stale.txt" && -z "$(git -C "$export_repo" status --porcelain)" ]]
+[[ -f "$export_repo_nl/keep.txt" ]]
+rm -rf "$export_repo_nl"
 
 refuse_export() {
   if "$dot" export "$1" >/dev/null 2>&1; then
@@ -839,6 +923,41 @@ grep -qxF "brew bundle --no-upgrade --file=$export_repo/Brewfile" "$scratch/expo
 cmp -s "$repo_dir/home/client/.zshrc" "$export_home/.zshrc"
 cmp -s "$repo_dir/skills/handoffs/SKILL.md" "$export_home/.claude/skills/handoffs/SKILL.md"
 cmp -s "$repo_dir/home/common/.config/nvim/init.lua" "$export_home/.config/nvim/init.lua"
+
+# Standalone install.sh must isolate Stow from ambient .stowrc --adopt and refuse conflicts.
+export_adopt_home="$scratch/export adopt home"
+export_adopt_cwd="$scratch/export adopt cwd"
+mkdir -p "$export_adopt_home" "$export_adopt_cwd"
+printf 'local-zshrc\n' > "$export_adopt_home/.zshrc"
+printf '%s\n' '--adopt' > "$export_adopt_home/.stowrc"
+printf '%s\n' '--adopt' > "$export_adopt_cwd/.stowrc"
+if (cd "$export_adopt_cwd" && PATH="$export_stubs:$PATH" HOME="$export_adopt_home" "$export_repo/install.sh") >/dev/null 2>&1; then
+  printf 'Expected exported install.sh to refuse conflicting .zshrc even with ambient --adopt.\n' >&2
+  exit 1
+fi
+[[ ! -L "$export_adopt_home/.zshrc" && "$(cat "$export_adopt_home/.zshrc")" == "local-zshrc" ]]
+cmp -s "$repo_dir/home/client/.zshrc" "$export_repo/home/.zshrc"
+
+# Full export-then-install into a checkout whose path ends in a newline must not read a sibling checkout.
+nl_sibling="$scratch/export nl target"
+nl_checkout="${nl_sibling}"$'\n'
+nl_home="$scratch/export nl home"
+mkdir -p "$nl_sibling/home" "$nl_checkout" "$nl_home"
+printf 'sibling-brew\n' > "$nl_sibling/Brewfile"
+printf 'sibling-zshrc\n' > "$nl_sibling/home/.zshrc"
+git -C "$nl_checkout" init -q
+"$dot" export "$nl_checkout" >/dev/null
+: > "$scratch/export-nl-brew.log"
+cat > "$export_stubs/brew" <<STUB
+#!/usr/bin/env bash
+printf 'brew %s\n' "\$*" >> "$scratch/export-nl-brew.log"
+STUB
+chmod +x "$export_stubs/brew"
+(cd "$scratch" && PATH="$export_stubs:$PATH" HOME="$nl_home" "$nl_checkout/install.sh") >/dev/null
+[[ "$(cat "$scratch/export-nl-brew.log")" == "brew bundle --no-upgrade --file=${nl_checkout}/Brewfile" ]]
+[[ -L "$nl_home/.zshrc" ]]
+cmp -s "$repo_dir/home/client/.zshrc" "$nl_home/.zshrc"
+rm -rf "$nl_sibling" "$nl_checkout" "$nl_home"
 
 "$dot" export "$export_repo" > /dev/null 2>&1 && {
   printf 'Expected a second export to refuse the uncommitted first export.\n' >&2

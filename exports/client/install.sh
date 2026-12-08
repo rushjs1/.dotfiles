@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+case "${BASH_SOURCE[0]}" in
+  */*) dotfiles_dir_arg="${BASH_SOURCE[0]%/*}" ;;
+  *) dotfiles_dir_arg="." ;;
+esac
+[[ -n "$dotfiles_dir_arg" ]] || dotfiles_dir_arg="/"
+DOTFILES_DIR="$(CDPATH= cd -- "$dotfiles_dir_arg" && pwd -P && printf x)"
+DOTFILES_DIR="${DOTFILES_DIR%$'\nx'}"
 
 if ! command -v brew >/dev/null 2>&1; then
   if [[ -x /opt/homebrew/bin/brew ]]; then
@@ -25,8 +31,18 @@ if ! command -v stow >/dev/null 2>&1; then
   exit 1
 fi
 
+TARGET_HOME="$HOME"
+stow_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-stow.XXXXXX")"
+trap 'rm -rf -- "$stow_sandbox"' EXIT
+
 stow_home() {
-  stow --dir="$DOTFILES_DIR" --target="$HOME" "$@" home
+  # Isolate GNU Stow from ambient ./.stowrc, ~/.stowrc, and ~/.stow-global-ignore so an
+  # inherited --adopt option cannot overwrite files in this checkout.
+  (
+    cd -- "$stow_sandbox"
+    HOME="$stow_sandbox" stow --dir="$DOTFILES_DIR" --target="$TARGET_HOME" \
+      '--ignore=(^|/)\.DS_Store$' "$@" home
+  )
 }
 
 # Stow won't replace anything it didn't create. Check with a dry run first, so that nothing changes

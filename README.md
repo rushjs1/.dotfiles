@@ -94,7 +94,7 @@ The client Mac clones [dotfiles-minimal](https://github.com/rushjs1/dotfiles-min
 	dot/bin/dot export ~/dotfiles-minimal
 ```
 
-The target must be the root of a separate Git checkout with no uncommitted changes. `dot export` refuses this repository, its worktrees, and any folder inside or around it. `dot export` links the `client` profile into a temporary folder, copies the real files into `home/`, and replaces everything in the target except `.git`. It leaves out the Git fragment, the Gemini and Pi skill folders, and Finder `.DS_Store` files, and links `.claude/skills` to `.agents/skills`. `Brewfile` comes from `packages/Brewfile.client`, and `install.sh` and `README.md` come from `exports/client/`. Review the result with `git -C ~/dotfiles-minimal diff`, then commit and push it yourself.
+The target must be the root of a separate Git checkout with no uncommitted, untracked, or ignored files, no submodules, and no `assume-unchanged` or `skip-worktree` entries. `dot export` refuses this repository, its worktrees, and any folder inside or around it. `dot export` links the `client` profile into a temporary folder, copies the real files into `home/`, and replaces everything in the target except `.git`. It leaves out the Git fragment, the Gemini and Pi skill folders, and Finder `.DS_Store` files, and links `.claude/skills` to `.agents/skills`. `Brewfile` comes from `packages/Brewfile.client`, and `install.sh` and `README.md` come from `exports/client/`. Review the result with `git -C ~/dotfiles-minimal status --untracked-files=all` and `git -C ~/dotfiles-minimal diff` (then inspect `git -C ~/dotfiles-minimal diff --cached` after staging new files), and commit and push it yourself.
 
 ## Migrate an existing machine
 
