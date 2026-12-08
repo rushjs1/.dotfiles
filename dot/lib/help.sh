@@ -117,7 +117,7 @@ _dot_help_init() {
   _h_sec "ARGUMENTS"
   _h_row "[profile]" "Optional: personal, omarchy, or client (auto-detected if omitted)" 28
   _h_sec "OPTIONS"
-  _h_row "--backup-conflicts"         "Back up conflicting files/symlinks to <target>/.dotfiles-backups/init-conflicts-*" 28
+  _h_row "--backup-conflicts"         "Back up conflicting files, foreign symlinks, and skill copies to init-conflicts-*" 28
   _h_row "--skip-packages"            "Skip Homebrew/Omarchy package installation" 28
   _h_row "--skip-git"                 "Skip interactive local ~/.gitconfig identity setup" 28
   _h_row "--with-valet"               "Install and park Laravel Valet on macOS personal profile" 28
@@ -131,7 +131,7 @@ _dot_help_init() {
   printf '\n'
   _h_note "Requires a host-compatible profile even with --target; passing \$HOME explicitly runs host steps."
   _h_note "Plain --dry-run reports conflicts and exits 1; --backup-conflicts --dry-run previews full plan."
-  _h_note "Refuses legacy pre-Stow symlinks (run dot migrate --apply) and existing leaf directories."
+  _h_note "Refuses legacy pre-Stow symlinks (run dot migrate --apply), config-file directories, and symlinked shared/skill roots."
   _h_sec "EXAMPLES"
   _h_ex "dot/bin/dot init --dry-run" "Check stock /etc/skel or existing conflicts before PATH is configured"
   _h_ex "dot init --backup-conflicts" "Back up conflicting files under ~/.dotfiles-backups/ and initialize"
@@ -153,7 +153,7 @@ _dot_help_update() {
   _h_sec "SAFETY GUARDS"
   _h_note "Pull path refuses dirty checkouts, diverged branches, deleted upstream refs, and ignored-file collisions."
   _h_note "Detached HEAD or branches without upstream tracking skip the pull and refresh local files."
-  _h_note "Runs full conflict inventory after pull and stops before restow or package changes (local conflict files stay intact; existing symlinks reflect pulled checkout files)."
+  _h_note "Runs full conflict inventory after pull and stops before restow or package changes; fix backupable conflicts with dot restow <profile> --backup-conflicts."
   _h_note "Requires a host-compatible profile even with --target; pass --skip-pull for a local-only refresh."
   _h_sec "EXAMPLES"
   _h_ex "dot update" "Pull upstream changes, refresh packages, restow links, and run doctor"
@@ -192,6 +192,9 @@ _dot_help_stow() {
   _h_sec "ARGUMENTS"
   _h_row "<profile>" "Required first operational arg: personal, omarchy, or client (platform-neutral)" 28
   _h_sec "OPTIONS"
+  if [[ "$action" == "restow" ]]; then
+    _h_row "--backup-conflicts"         "Back up conflicting files, foreign symlinks, and skill copies to restow-conflicts-*" 28
+  fi
   _h_row "--dry-run, -n"              "Preview planned LINK/PRUNE/UNLINK operations without modifying files" 28
   _h_row "--target DIR, --target=DIR" "Operate on an existing DIR instead of \$HOME" 28
   _h_row "-h, --help, help"           "Show this command guide" 28
@@ -201,14 +204,18 @@ _dot_help_stow() {
       _h_note "Runs GNU Stow with --no-folding, isolated HOME/CWD (ignoring ~/.stowrc), and .DS_Store excluded."
       _h_note "Links canonical skills into .agents/skills, .claude/skills, .gemini/config/skills, and .pi/agent/skills." ;;
     restow)
-      _h_note "Prunes owned stale/dangling config and skill links first (handling deletions and file-to-directory renames)."
-      _h_note "Runs isolated GNU Stow (--no-folding, ~/.stowrc ignored) and links missing 4-root skills; with stale configs, --dry-run prints prospective inspector links." ;;
+      _h_note "Prunes owned stale/dangling config and skill links first (including deselected client skills and file-to-directory renames)."
+      _h_note "Runs isolated GNU Stow (--no-folding, ~/.stowrc ignored) and links missing 4-root skills; with --backup-conflicts or stale configs, --dry-run prints prospective inspector links."
+      _h_note "With --backup-conflicts, backs up conflicting files, foreign symlinks, and real skill directories while still refusing config directories, shared/skill root symlinks, and legacy links." ;;
     unstow)
       _h_note "Removes owned config and 4-root skill symlinks directly via the inspector without invoking GNU Stow."
       _h_note "Re-verifies exact package/skill ownership right before each unlink and never removes foreign files or links." ;;
   esac
   _h_sec "EXAMPLES"
   _h_ex "dot $action personal --dry-run" "Preview $action actions for the personal profile"
+  if [[ "$action" == "restow" ]]; then
+    _h_ex "dot restow omarchy --backup-conflicts" "Back up conflicting files or real skill copies and relink configs and skills"
+  fi
   _h_ex "mkdir -p /tmp/test-home && dot $action omarchy --target=/tmp/test-home" "Run $action in an existing disposable directory"
 }
 

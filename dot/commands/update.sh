@@ -164,10 +164,10 @@ cmd_update() {
     if [[ ${#legacy_links[@]} -gt 0 ]]; then only_backupable=0; fi
     for ((idx = 0; idx < ${#b_kinds[@]}; idx++)); do
       printf '  %s\n' "$(format_preflight_blocker "${b_kinds[$idx]}" "${b_rels[$idx]}" "${b_details[$idx]}")" >&2
-      case "${b_kinds[$idx]}" in conflict_file|conflict_symlink|parent_file|parent_symlink) ;; *) only_backupable=0 ;; esac
+      if ! is_backupable_blocker_kind "${b_kinds[$idx]}"; then only_backupable=0; fi
     done
     if [[ ${#legacy_links[@]} -gt 0 ]]; then print_err "Run dot/bin/dot migrate --apply$target_flag, then rerun dot/bin/dot update."
-    elif ((only_backupable));           then print_err "Move conflicting paths aside or run: dot/bin/dot init $profile --backup-conflicts$target_flag"
+    elif ((only_backupable));           then print_err "Move conflicting paths aside or run: dot/bin/dot restow $profile --backup-conflicts$target_flag (then rerun dot/bin/dot update)"
     else                                     print_err "Resolve the conflicts above, then rerun dot/bin/dot update."; fi
     if ((dry_run == 0)); then printf '\n'; run_sub_dot doctor "$profile" --target "$target" || true; fi
     return 1

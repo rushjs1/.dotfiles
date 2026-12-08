@@ -50,22 +50,26 @@ cmd_init() {
   dot_inspect "$cmd_tmp/preflight" preflight "$repo_dir" "$target" "$profile" 1 || return 1
   local fatal_msgs=() other_msgs=() manual_msgs=() backup_rels=() backup_kinds=()
   local b_kind b_rel b_detail msg idx
+  : > "$cmd_tmp/backup-plan"
   while IFS= read -r -d '' b_kind && IFS= read -r -d '' b_rel && IFS= read -r -d '' b_detail; do
     msg="$(format_preflight_blocker "$b_kind" "$b_rel" "$b_detail")"
-    case "$b_kind" in
-      fatal_*)       fatal_msgs+=("$msg") ;;
-      other_profile) other_msgs+=("$msg") ;;
-      legacy)        legacy_links+=("$b_rel") ;;
-      conflict_dir)  manual_msgs+=("$msg") ;;
-      conflict_file|conflict_symlink|parent_file|parent_symlink)
-        backup_rels+=("$b_rel"); backup_kinds+=("$b_kind") ;;
-    esac
+    if is_backupable_blocker_kind "$b_kind"; then
+      backup_rels+=("$b_rel"); backup_kinds+=("$b_kind")
+      printf '%s\0%s\0' "$b_kind" "$b_rel" >> "$cmd_tmp/backup-plan"
+    else
+      case "$b_kind" in
+        fatal_*)       fatal_msgs+=("$msg") ;;
+        other_profile) other_msgs+=("$msg") ;;
+        legacy)        legacy_links+=("$b_rel") ;;
+        *)             manual_msgs+=("$msg") ;;
+      esac
+    fi
   done < "$cmd_tmp/preflight"
 
   if [[ ${#fatal_msgs[@]} -gt 0 ]];  then for msg in "${fatal_msgs[@]}";  do print_err "$msg"; done; return 1; fi
   if [[ ${#other_msgs[@]} -gt 0 ]];  then for msg in "${other_msgs[@]}";  do print_err "$msg"; done; print_err "Unstow the existing profile before initializing $profile."; return 1; fi
   if [[ ${#legacy_links[@]} -gt 0 ]]; then print_err "Legacy dotfiles symlinks block initialization. Run dot/bin/dot migrate --apply$target_flag first."; return 1; fi
-  if [[ ${#manual_msgs[@]} -gt 0 ]]; then for msg in "${manual_msgs[@]}"; do print_err "$msg"; done; print_err "Existing directories at managed target paths require manual review (not backed up automatically)."; return 1; fi
+  if [[ ${#manual_msgs[@]} -gt 0 ]]; then for msg in "${manual_msgs[@]}"; do print_err "$msg"; done; print_err "Blocking directories or shared parent paths above require manual review (not backed up automatically)."; return 1; fi
 
   if [[ ${#backup_rels[@]} -gt 0 ]]; then
     if ((dry_run && backup_conflicts)); then
@@ -105,31 +109,11 @@ cmd_init() {
     fi
   fi
 
-  # 3. Back up conflicting regular files and foreign symlinks safely.
-  local backup_dir="" moved=0 rel status_item dst
+  # 3. Back up conflicting files, foreign symlinks, and real skill directories safely.
+  local backup_dir=""
   if ((dry_run == 0)) && [[ ${#backup_rels[@]} -gt 0 ]]; then
-    backup_dir="$(make_backup_dir "$target" init-conflicts)" || return 1
-    backup_dir="${backup_dir%x}"
-    if [[ -z "$backup_dir" || ! -d "$backup_dir" ]]; then
-      print_err "Failed to create backup directory in $target"; return 1
-    fi
-    print_step "Backing up ${#backup_rels[@]} conflicting path(s) to $backup_dir"
-
-    for rel in "${backup_rels[@]}"; do
-      status_item="$(dot_inspect - check-backup-item "$repo_dir" "$target" "$rel")" || return 1
-      case "$status_item" in
-        missing)      continue ;;
-        bad_ancestor) print_err "Backup aborted: unexpected blocking parent above $rel (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
-        owned_link)   print_err "Backup aborted: $rel is an owned Stow link (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
-        real_dir)     print_err "Backup aborted: $rel is a real directory (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
-      esac
-      dst="$backup_dir/$rel"
-      if ! mkdir -p -- "${dst%/*}" || ! mv -- "$target/$rel" "$dst"; then
-        print_err "Backup failed while moving $rel ($moved completed backup(s) remain in $backup_dir)"; return 1
-      fi
-      moved=$((moved + 1))
-      printf '  BACKED UP: %s -> %s\n' "$rel" "$dst"
-    done
+    backup_conflict_paths "$repo_dir" "$target" "$profile" init-conflicts "$cmd_tmp/backup-plan" "${#backup_rels[@]}" || return 1
+    backup_dir="$LAST_BACKUP_DIR"
   fi
 
   # 4. Link configs and agent skills.

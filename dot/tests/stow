@@ -1043,13 +1043,15 @@ printf 'Passed client export checks\n'
   ln -s "$rel_client_zsh" "$ev_mix/.zshrc"
   [[ "$(dot_inspect - profile "$repo_dir" "$ev_mix")" == "mixed" ]]
 
-  # Structured preflight classifies legacy, other_profile, deduplicated parent_symlink, conflict_file, and conflict_dir.
+  # Structured preflight classifies legacy, other_profile, deduplicated parent_symlink,
+  # shared/skill parent symlinks, conflict_file, conflict_dir, and conflict_skill_dir.
   pf_target="$scratch/pf-target"
   pf_ext="$scratch/pf-ext"
-  mkdir -p "$pf_target/.config" "$pf_target/.claude/skills/handoffs" "$pf_ext"
+  mkdir -p "$pf_target/.config" "$pf_target/.config/herdr/config.toml" "$pf_target/.claude/skills/handoffs" "$pf_target/.agents" "$pf_ext"
   ln -s "$repo_dir/.gitconfig" "$pf_target/.gitconfig"
   ln -s "$repo_dir/.zshrc" "$pf_target/.zshrc"
   ln -s "$pf_ext" "$pf_target/.config/nvim"
+  ln -s "$pf_ext" "$pf_target/.agents/skills"
   printf 'block\n' > "$pf_target/.ideavimrc"
   rel_cl_ghostty="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/client/.config/ghostty/config" "$pf_target/.config/ghostty")"
   mkdir -p "$pf_target/.config/ghostty"
@@ -1070,7 +1072,9 @@ printf 'Passed client export checks\n'
   [[ "$blocker_summary" == *"legacy:.zshrc|"* ]]
   [[ "$blocker_summary" == *"other_profile:.config/ghostty/config|"* ]]
   [[ "$blocker_summary" == *"conflict_file:.ideavimrc|"* ]]
-  [[ "$blocker_summary" == *"conflict_dir:.claude/skills/handoffs|"* ]]
+  [[ "$blocker_summary" == *"conflict_dir:.config/herdr/config.toml|"* ]]
+  [[ "$blocker_summary" == *"conflict_skill_dir:.claude/skills/handoffs|"* ]]
+  [[ "$blocker_summary" == *"skill_parent_symlink:.agents/skills|"* ]]
   [[ $nvim_anc_count -eq 1 ]]
 
   # Compatibility symlinks dot-{init,update,doctor,migrate,export} -> dot dispatch properly.
@@ -1345,15 +1349,66 @@ if HOME="$in_leg" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts
 fi
 [[ ! -s "$init_log" && -L "$in_leg/.gitconfig" ]]
 
-# 15d. Real directory at desired leaf path refuses even with --backup-conflicts; symlinked .dotfiles-backups refuses.
-in_dir="$scratch/init-real-dir"
-mkdir -p "$in_dir/.claude/skills/handoffs"
-printf 'keep\n' > "$in_dir/.claude/skills/handoffs/note.txt"
-if HOME="$in_dir" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
-  printf 'Expected real directory at managed leaf path to refuse --backup-conflicts.\n' >&2
+# 15d. Real skill copies back up cleanly with --backup-conflicts while preserving extra files
+#      and third-party siblings; config-file directories, symlinked shared/skill roots, and
+#      symlinked .dotfiles-backups still hard-refuse before moving anything.
+in_sk="$scratch/init-skill-copy"
+mkdir -p "$in_sk/.agents/skills/handoffs" "$in_sk/.agents/skills/third-party" "$in_sk/.claude/skills"
+printf '# local handoffs\n' > "$in_sk/.agents/skills/handoffs/SKILL.md"
+printf 'keep-extra\n' > "$in_sk/.agents/skills/handoffs/note.txt"
+printf '# third party\n' > "$in_sk/.agents/skills/third-party/SKILL.md"
+ln -s "../../.agents/skills/handoffs" "$in_sk/.claude/skills/handoffs"
+ln -s "../../.agents/skills/third-party" "$in_sk/.claude/skills/third-party"
+if HOME="$in_sk" PATH="$init_stubs:$PATH" "$dot" init client --skip-packages --skip-git >/dev/null 2>&1; then
+  printf 'Expected non-interactive dot init without --backup-conflicts to refuse real skill copy.\n' >&2
   exit 1
 fi
-[[ -f "$in_dir/.claude/skills/handoffs/note.txt" ]]
+[[ -d "$in_sk/.agents/skills/handoffs" && ! -L "$in_sk/.agents/skills/handoffs" ]]
+HOME="$in_sk" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null
+[[ -L "$in_sk/.agents/skills/handoffs" && -L "$in_sk/.claude/skills/handoffs" ]]
+cmp -s "$repo_dir/skills/handoffs/SKILL.md" "$in_sk/.agents/skills/handoffs/SKILL.md"
+cmp -s "$repo_dir/skills/handoffs/SKILL.md" "$in_sk/.claude/skills/handoffs/SKILL.md"
+[[ -f "$in_sk/.agents/skills/third-party/SKILL.md" && ! -L "$in_sk/.agents/skills/third-party" ]]
+[[ "$(readlink "$in_sk/.claude/skills/third-party")" == "../../.agents/skills/third-party" ]]
+sk_bk_dir="$(find "$in_sk/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ -d "$sk_bk_dir/.agents/skills/handoffs" && "$(cat "$sk_bk_dir/.agents/skills/handoffs/note.txt")" == "keep-extra" ]]
+[[ -L "$sk_bk_dir/.claude/skills/handoffs" && "$(readlink "$sk_bk_dir/.claude/skills/handoffs")" == "../../.agents/skills/handoffs" ]]
+# Idempotent rerun creates no second backup.
+HOME="$in_sk" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null
+[[ "$(find "$in_sk/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1 ]]
+
+# Real directory at a config-file path refuses even with --backup-conflicts and moves nothing.
+in_dir="$scratch/init-real-dir"
+mkdir -p "$in_dir/.config/herdr/config.toml" "$in_dir/.agents/skills/handoffs"
+printf 'keep\n' > "$in_dir/.config/herdr/config.toml/note.txt"
+printf '# copy\n' > "$in_dir/.agents/skills/handoffs/SKILL.md"
+if HOME="$in_dir" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then
+  printf 'Expected real directory at managed config-file path to refuse --backup-conflicts.\n' >&2
+  exit 1
+fi
+[[ -f "$in_dir/.config/herdr/config.toml/note.txt" && -f "$in_dir/.agents/skills/handoffs/SKILL.md" && ! -d "$in_dir/.dotfiles-backups" ]]
+
+# Symlinked shared skill root or shared .config root refuses even with --backup-conflicts.
+in_symroot="$scratch/init-sym-skill-root"
+in_symroot_ext="$scratch/init-sym-skill-ext"
+mkdir -p "$in_symroot/.agents" "$in_symroot_ext/other"
+printf '# other\n' > "$in_symroot_ext/other/SKILL.md"
+ln -s "$in_symroot_ext" "$in_symroot/.agents/skills"
+if HOME="$in_symroot" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then
+  printf 'Expected symlinked .agents/skills root to refuse --backup-conflicts.\n' >&2
+  exit 1
+fi
+[[ -L "$in_symroot/.agents/skills" && ! -d "$in_symroot/.dotfiles-backups" ]]
+
+in_symcfg="$scratch/init-sym-cfg-root"
+in_symcfg_ext="$scratch/init-sym-cfg-ext"
+mkdir -p "$in_symcfg" "$in_symcfg_ext"
+ln -s "$in_symcfg_ext" "$in_symcfg/.config"
+if HOME="$in_symcfg" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then
+  printf 'Expected symlinked .config root to refuse --backup-conflicts.\n' >&2
+  exit 1
+fi
+[[ -L "$in_symcfg/.config" && ! -d "$in_symcfg/.dotfiles-backups" ]]
 
 in_symbk="$scratch/init-symbk"
 mkdir -p "$in_symbk" "$scratch/symbk-dest"
@@ -1364,6 +1419,103 @@ if HOME="$in_symbk" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflic
   exit 1
 fi
 [[ "$(cat "$in_symbk/.zshrc")" == "block" ]]
+
+# 15d-restow. dot restow --backup-conflicts: links-only repair for real skill copies + files,
+#             dry-run preview, refusal on stow/unstow, hard blockers, and deselected client skill pruning.
+rs_t="$scratch/restow-backup-target"
+mkdir -p "$rs_t/.agents/skills/handoffs" "$rs_t/.claude/skills/handoffs" "$rs_t/.agents/skills/local-only"
+printf 'local-zsh\n' > "$rs_t/.zshrc"
+printf '# copy1\n' > "$rs_t/.agents/skills/handoffs/SKILL.md"
+printf 'extra1\n' > "$rs_t/.agents/skills/handoffs/extra.txt"
+printf '# copy2\n' > "$rs_t/.claude/skills/handoffs/SKILL.md"
+printf '# local\n' > "$rs_t/.agents/skills/local-only/SKILL.md"
+
+# stow and unstow reject --backup-conflicts with exit 2.
+set +e; "$dot" stow client --backup-conflicts --target "$rs_t" >/dev/null 2>&1; stow_bc_rc=$?; set -e
+[[ "$stow_bc_rc" -eq 2 ]]
+set +e; "$dot" unstow client --backup-conflicts --target "$rs_t" >/dev/null 2>&1; unstow_bc_rc=$?; set -e
+[[ "$unstow_bc_rc" -eq 2 ]]
+
+# Plain restow refuses and hints exact restow --backup-conflicts command.
+if rs_plain_out="$("$dot" restow client --target "$rs_t" 2>&1)"; then
+  printf 'Expected plain dot restow to refuse real skill copies.\n' >&2; exit 1
+fi
+grep -qF 'dot/bin/dot restow client --backup-conflicts' <<< "$rs_plain_out"
+[[ ! -d "$rs_t/.dotfiles-backups" ]]
+
+# Dry-run with --backup-conflicts previews without mutating.
+rs_dry_out="$("$dot" restow client --backup-conflicts --dry-run --target "$rs_t" 2>&1)"
+grep -qF 'WOULD BACK UP: .zshrc (conflict_file)' <<< "$rs_dry_out"
+grep -qF 'WOULD BACK UP: .agents/skills/handoffs (conflict_skill_dir)' <<< "$rs_dry_out"
+grep -qF 'WOULD BACK UP: .claude/skills/handoffs (conflict_skill_dir)' <<< "$rs_dry_out"
+grep -qF 'LINK: .agents/skills/handoffs =>' <<< "$rs_dry_out"
+[[ ! -d "$rs_t/.dotfiles-backups" && ! -L "$rs_t/.agents/skills/handoffs" ]]
+
+# Live restow --backup-conflicts backs up and links cleanly without touching local-only sibling.
+"$dot" restow client --backup-conflicts --target "$rs_t" >/dev/null
+assert_linked_to "$rs_t/.zshrc" "$repo_dir/home/client/.zshrc"
+[[ -L "$rs_t/.agents/skills/handoffs" && -L "$rs_t/.claude/skills/handoffs" ]]
+[[ -f "$rs_t/.agents/skills/local-only/SKILL.md" && ! -L "$rs_t/.agents/skills/local-only" ]]
+rs_bk="$(find "$rs_t/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ "$(cat "$rs_bk/.zshrc")" == "local-zsh" ]]
+[[ "$(cat "$rs_bk/.agents/skills/handoffs/extra.txt")" == "extra1" ]]
+[[ -f "$rs_bk/.claude/skills/handoffs/SKILL.md" ]]
+# Second restow --backup-conflicts creates no new backup.
+"$dot" restow client --backup-conflicts --target "$rs_t" >/dev/null
+[[ "$(find "$rs_t/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1 ]]
+
+# Deselected live client skill is warned by doctor, previewed by restow --dry-run, and pruned by restow,
+# while an ambiguous target without client config links preserves live repo skill links.
+ln -s "$repo_dir/skills/api" "$rs_t/.agents/skills/api"
+rs_doc_stale="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor client --target "$rs_t" 2>&1)"
+grep -qF 'stale/dangling agent skill link(s)' <<< "$rs_doc_stale"
+rs_prune_dry="$("$dot" restow client --dry-run --target "$rs_t" 2>&1)"
+grep -qF 'PRUNE: .agents/skills/api' <<< "$rs_prune_dry"
+[[ -L "$rs_t/.agents/skills/api" ]]
+"$dot" restow client --target "$rs_t" >/dev/null
+[[ ! -L "$rs_t/.agents/skills/api" ]]
+
+rs_ambig="$scratch/restow-ambig"
+mkdir -p "$rs_ambig/.agents/skills"
+ln -s "$repo_dir/skills/api" "$rs_ambig/.agents/skills/api"
+rs_ambig_dry="$("$dot" restow client --dry-run --target "$rs_ambig" 2>&1)"
+if grep -qF 'PRUNE: .agents/skills/api' <<< "$rs_ambig_dry"; then
+  printf 'Expected ambiguous non-client target not to prune live skills/api link.\n' >&2; exit 1
+fi
+"$dot" restow client --target "$rs_ambig" >/dev/null
+[[ -L "$rs_ambig/.agents/skills/api" ]]
+
+# restow --backup-conflicts still refuses config-file dir and symlinked skill root with zero backups,
+# and reports partial backups if a move fails partway through.
+rs_hard="$scratch/restow-hard"
+mkdir -p "$rs_hard/.zshrc" "$rs_hard/.agents/skills/handoffs"
+printf '# copy\n' > "$rs_hard/.agents/skills/handoffs/SKILL.md"
+if "$dot" restow client --backup-conflicts --target "$rs_hard" >/dev/null 2>&1; then
+  printf 'Expected restow --backup-conflicts to refuse config-file dir at .zshrc.\n' >&2; exit 1
+fi
+[[ -d "$rs_hard/.zshrc" && -f "$rs_hard/.agents/skills/handoffs/SKILL.md" && ! -d "$rs_hard/.dotfiles-backups" ]]
+
+rs_mvfail="$scratch/restow-mvfail"
+rs_mvfail_bin="$scratch/restow-mvfail-bin"
+mkdir -p "$rs_mvfail/.agents/skills/handoffs" "$rs_mvfail/.claude/skills/handoffs" "$rs_mvfail_bin"
+printf '# a\n' > "$rs_mvfail/.agents/skills/handoffs/SKILL.md"
+printf '# b\n' > "$rs_mvfail/.claude/skills/handoffs/SKILL.md"
+real_mv="$(command -v mv)"
+cat > "$rs_mvfail_bin/mv" <<STUB
+#!/usr/bin/env bash
+for a in "\$@"; do
+  case "\$a" in */.claude/skills/handoffs) exit 1 ;; esac
+done
+exec "$real_mv" "\$@"
+STUB
+chmod +x "$rs_mvfail_bin/mv"
+if rs_mv_out="$(PATH="$rs_mvfail_bin:$PATH" "$dot" restow client --backup-conflicts --target "$rs_mvfail" 2>&1)"; then
+  printf 'Expected injected mv failure to abort restow --backup-conflicts.\n' >&2; exit 1
+fi
+grep -qF '1 completed backup(s) remain in' <<< "$rs_mv_out"
+[[ -f "$rs_mvfail/.claude/skills/handoffs/SKILL.md" ]]
+rs_mv_bk="$(find "$rs_mvfail/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ -f "$rs_mv_bk/.agents/skills/handoffs/SKILL.md" ]]
 
 # 15e. Partial brew bundle failure links settings when stow exists, skips NVM/Valet, and exits 1.
 in_part_stubs="$scratch/init-partial-stubs"
@@ -1444,6 +1596,26 @@ if command -v python3 >/dev/null 2>&1; then
   [[ -f "$pty_home/.gitconfig" && ! -L "$pty_home/.gitconfig" ]]
   grep -qF 'personal@fixture.test' "$pty_home/.config/git/personal.inc"
   grep -qF 'work@fixture.test' "$pty_home/.config/git/work.inc"
+
+  # Interactive dot init backs up real skill copy when confirmed and leaves it intact on 'n' or EOF.
+  pty_sk="$scratch/init-pty-skill"
+  mkdir -p "$pty_sk/.agents/skills/handoffs"
+  printf '# pty-skill\n' > "$pty_sk/.agents/skills/handoffs/SKILL.md"
+  printf 'pty-extra\n' > "$pty_sk/.agents/skills/handoffs/extra.txt"
+  python3 "$pty_driver" --expect-rc 1 --env "HOME=$pty_sk" --env "PATH=$init_stubs:$PATH" \
+    --reply '[y/N]=n' \
+    -- "$dot" init client --skip-packages --skip-git >/dev/null
+  [[ -d "$pty_sk/.agents/skills/handoffs" && ! -L "$pty_sk/.agents/skills/handoffs" && ! -d "$pty_sk/.dotfiles-backups" ]]
+  python3 "$pty_driver" --expect-rc 1 --env "HOME=$pty_sk" --env "PATH=$init_stubs:$PATH" \
+    --eof-after '[y/N]' \
+    -- "$dot" init client --skip-packages --skip-git >/dev/null
+  [[ -d "$pty_sk/.agents/skills/handoffs" && ! -L "$pty_sk/.agents/skills/handoffs" && ! -d "$pty_sk/.dotfiles-backups" ]]
+  python3 "$pty_driver" --env "HOME=$pty_sk" --env "PATH=$init_stubs:$PATH" \
+    --reply '[y/N]=y' \
+    -- "$dot" init client --skip-packages --skip-git >/dev/null
+  [[ -L "$pty_sk/.agents/skills/handoffs" ]]
+  pty_sk_bk="$(find "$pty_sk/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  [[ "$(cat "$pty_sk_bk/.agents/skills/handoffs/extra.txt")" == "pty-extra" ]]
 
   # EOF mid-Git prompt leaves zero Git files written.
   pty_eof="$scratch/init-pty-eof"
@@ -1631,10 +1803,10 @@ fi
 [[ ! -L "$up_home/.config/incoming/config.toml" && "$(cat "$up_home/.config/incoming/config.toml")" == "local-user-bytes" ]]
 [[ ! -s "$up_log" ]]
 grep -qF 'Checkout advanced to' <<< "$up_conf_out"
-grep -qF 'dot/bin/dot init client --backup-conflicts' <<< "$up_conf_out"
-rm -f "$up_home/.config/incoming/config.toml"
-HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --skip-packages >/dev/null
+grep -qF 'dot/bin/dot restow client --backup-conflicts' <<< "$up_conf_out"
+HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" restow client --backup-conflicts >/dev/null
 assert_linked_to "$up_home/.config/incoming/config.toml" "$up_work/home/common/.config/incoming/config.toml"
+HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --skip-packages >/dev/null
 
 # 16d. Detached HEAD warns and refreshes locally cleanly.
 git -C "$up_work" checkout -q --detach HEAD
@@ -2035,6 +2207,10 @@ printf 'Passed Phase 4 adversarial regression checks\n'
   unstow_h="$("$dot" unstow --help)"
   [[ "$stow_h" != "$restow_h" && "$restow_h" != "$unstow_h" ]]
   grep -qF 'without invoking GNU Stow' <<< "$unstow_h"
+  grep -qF -- '--backup-conflicts' <<< "$restow_h"
+  if grep -qF -- '--backup-conflicts' <<< "$stow_h" || grep -qF -- '--backup-conflicts' <<< "$unstow_h"; then
+    printf 'Expected only restow --help (not stow/unstow) to document --backup-conflicts.\n' >&2; exit 1
+  fi
   if grep -qF 'Links canonical skills' <<< "$unstow_h"; then
     printf 'Expected unstow --help not to claim skill linking.\n' >&2; exit 1
   fi

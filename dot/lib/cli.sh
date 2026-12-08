@@ -86,19 +86,71 @@ dot_inspect() {
 
 run_sub_dot() { "${BASH:-bash}" "$DOT_ROOT/bin/dot" "$@"; }
 
+is_backupable_blocker_kind() {
+  case "$1" in
+    conflict_file|conflict_symlink|conflict_skill_dir|parent_file|parent_symlink) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Back up authorized conflicting paths from a NUL-delimited (kind, rel) plan file.
+# Sets LAST_BACKUP_DIR whenever a backup directory is created.
+backup_conflict_paths() {
+  local repo_dir="$1" target="$2" profile="$3" prefix="$4" plan_file="$5" count="$6"
+  local backup_dir="" moved=0 kind rel status_item dst
+  LAST_BACKUP_DIR=""
+
+  backup_dir="$(make_backup_dir "$target" "$prefix")" || return 1
+  backup_dir="${backup_dir%x}"
+  if [[ -z "$backup_dir" || ! -d "$backup_dir" ]]; then
+    print_err "Failed to create backup directory in $target"; return 1
+  fi
+  LAST_BACKUP_DIR="$backup_dir"
+  print_step "Backing up $count conflicting path(s) to $backup_dir"
+
+  while IFS= read -r -d '' kind && IFS= read -r -d '' rel; do
+    status_item="$(dot_inspect - check-backup-item "$repo_dir" "$target" "$profile" "$kind" "$rel")" || return 1
+    case "$status_item" in
+      missing)      continue ;;
+      bad_ancestor) print_err "Backup aborted: unexpected blocking parent above $rel (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
+      owned_link)   print_err "Backup aborted: $rel is an owned dotfiles link (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
+      legacy_link)  print_err "Backup aborted: $rel is a legacy dotfiles symlink (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
+      real_dir)     print_err "Backup aborted: $rel is a real directory (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
+      type_changed|disallowed_kind)
+                    print_err "Backup aborted: $rel changed state before backup ($status_item; completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
+      ok) ;;
+      *)            print_err "Backup aborted: unexpected check status ($status_item) for $rel (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
+    esac
+    dst="$backup_dir/$rel"
+    if [[ -e "$dst" || -L "$dst" ]]; then
+      print_err "Backup aborted: backup destination already exists: $dst (completed $moved backup(s) remain in $backup_dir)"; return 1
+    fi
+    if ! mkdir -p -- "${dst%/*}" || ! mv -- "$target/$rel" "$dst"; then
+      print_err "Backup failed while moving $rel ($moved completed backup(s) remain in $backup_dir)"; return 1
+    fi
+    moved=$((moved + 1))
+    printf '  BACKED UP: %s -> %s\n' "$rel" "$dst"
+  done < "$plan_file"
+}
+
 format_preflight_blocker() {
   local kind="$1" rel="$2" detail="$3"
   case "$kind" in
-    fatal_missing_pkg)   printf 'Missing package directory: %s\n' "$detail" ;;
-    fatal_duplicate)     printf 'Conflict: duplicate target path across selected packages: %s\n' "$rel" ;;
-    fatal_missing_skill) printf 'Missing canonical skill: %s\n' "$detail" ;;
-    legacy)              printf 'Conflict: legacy dotfiles symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
-    other_profile)       printf 'Conflict: target path belongs to another profile package (%s): %s\n' "$detail" "$target/$rel" ;;
-    parent_symlink)      printf 'Conflict: parent path is a symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
-    parent_file)         printf 'Conflict: parent path is not a directory: %s\n' "$target/$rel" ;;
-    conflict_symlink)    printf 'Conflict: symlink points elsewhere: %s -> %s\n' "$target/$rel" "$detail" ;;
-    conflict_dir)        printf 'Conflict: existing directory at target path: %s\n' "$target/$rel" ;;
-    conflict_file)       printf 'Conflict: existing target path: %s\n' "$target/$rel" ;;
+    fatal_missing_pkg)     printf 'Missing package directory: %s\n' "$detail" ;;
+    fatal_duplicate)       printf 'Conflict: duplicate target path across selected packages: %s\n' "$rel" ;;
+    fatal_missing_skill)   printf 'Missing canonical skill: %s\n' "$detail" ;;
+    legacy)                printf 'Conflict: legacy dotfiles symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
+    other_profile)         printf 'Conflict: target path belongs to another profile package (%s): %s\n' "$detail" "$target/$rel" ;;
+    parent_symlink)        printf 'Conflict: parent path is a symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
+    parent_file)           printf 'Conflict: parent path is not a directory: %s\n' "$target/$rel" ;;
+    shared_parent_symlink) printf 'Conflict: shared parent directory is a symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
+    shared_parent_file)    printf 'Conflict: shared parent directory is not a directory: %s\n' "$target/$rel" ;;
+    skill_parent_symlink)  printf 'Conflict: shared skill directory ancestor is a symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
+    skill_parent_file)     printf 'Conflict: shared skill directory ancestor is not a directory: %s\n' "$target/$rel" ;;
+    conflict_symlink)      printf 'Conflict: symlink points elsewhere: %s -> %s\n' "$target/$rel" "$detail" ;;
+    conflict_skill_dir)    printf 'Conflict: existing skill directory at target path: %s\n' "$target/$rel" ;;
+    conflict_dir)          printf 'Conflict: existing directory at target path: %s\n' "$target/$rel" ;;
+    conflict_file)         printf 'Conflict: existing target path: %s\n' "$target/$rel" ;;
   esac
 }
 
@@ -108,7 +160,7 @@ _dot_cmd_usage() {
     update)   printf '%s' 'dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]' ;;
     doctor)   printf '%s' 'dot doctor [personal|omarchy|client] [--target DIR]' ;;
     stow)     printf '%s' 'dot stow {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
-    restow)   printf '%s' 'dot restow {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
+    restow)   printf '%s' 'dot restow {personal|omarchy|client} [--backup-conflicts] [--dry-run] [--target DIR]' ;;
     unstow)   printf '%s' 'dot unstow {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
     stow-all) printf '%s' 'dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
     migrate)  printf '%s' 'dot migrate [--apply] [--target DIR] [--from DIR]' ;;
