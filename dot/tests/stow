@@ -1993,3 +1993,129 @@ printf '# disabled\n' > "$hid_sk_repo/skills/.disabled/SKILL.md"
 assert_linked_to "$hid_sk_t/.agents/skills/visible" "$hid_sk_repo/skills/visible"
 [[ ! -L "$hid_sk_t/.agents/skills/.disabled" && ! -e "$hid_sk_t/.agents/skills/.disabled" ]]
 printf 'Passed Phase 4 adversarial regression checks\n'
+
+# 19. Rich CLI help guide: overview, per-command parity, live flag parsing, error exits, and TTY vs NO_COLOR.
+(
+  # Overview equivalence, single-screen compactness, safe workflows, and zero ANSI escapes when piped.
+  ov_long="$("$dot" --help)"
+  ov_short="$("$dot" -h)"
+  ov_cmd="$("$dot" help)"
+  ov_self="$("$dot" help help)"
+  ov_flag="$("$dot" help --help)"
+  [[ "$ov_long" == "$ov_short" && "$ov_long" == "$ov_cmd" && "$ov_long" == "$ov_self" && "$ov_long" == "$ov_flag" ]]
+  if grep -q $'\033' <<< "$ov_long"; then
+    printf 'Expected piped dot --help to contain no ANSI escapes.\n' >&2; exit 1
+  fi
+  ov_lines="$(printf '%s\n' "$ov_long" | wc -l)"
+  [[ "$ov_lines" -le 45 ]]
+  if grep -qF 'dot migrate && dot migrate --apply' <<< "$ov_long"; then
+    printf 'Overview must not recommend chaining dot migrate && dot migrate --apply.\n' >&2; exit 1
+  fi
+  for tok in init update doctor stow restow unstow migrate export help personal omarchy client --target=DIR --dry-run NO_COLOR TMPDIR INSTALL_VALET; do
+    grep -qF -- "$tok" <<< "$ov_long"
+  done
+
+  # Per-command help parity across --help, -h, help subarg, `dot help <cmd>`, `dot --help <cmd>`, and `dot -h <cmd>`.
+  for c in init update doctor stow restow unstow migrate export; do
+    h1="$("$dot" "$c" --help)"
+    h2="$("$dot" "$c" -h)"
+    h3="$("$dot" "$c" help)"
+    h4="$("$dot" help "$c")"
+    h5="$("$dot" --help "$c")"
+    h6="$("$dot" -h "$c")"
+    [[ "$h1" == "$h2" && "$h1" == "$h3" && "$h1" == "$h4" && "$h1" == "$h5" && "$h1" == "$h6" ]]
+    grep -qF -- "dot $c - " <<< "$h1"
+    grep -qF -- "Usage: dot $c" <<< "$h1"
+    grep -qF -- "EXAMPLES" <<< "$h1"
+  done
+
+  # Action-specific behavior accuracy (especially unstow not claiming Stow invocation or skill creation).
+  stow_h="$("$dot" stow --help)"
+  restow_h="$("$dot" restow --help)"
+  unstow_h="$("$dot" unstow --help)"
+  [[ "$stow_h" != "$restow_h" && "$restow_h" != "$unstow_h" ]]
+  grep -qF 'without invoking GNU Stow' <<< "$unstow_h"
+  if grep -qF 'Links canonical skills' <<< "$unstow_h"; then
+    printf 'Expected unstow --help not to claim skill linking.\n' >&2; exit 1
+  fi
+  grep -qF -- '--skip-pull' <<< "$("$dot" update --help)"
+  grep -qF 'skipped on client' <<< "$("$dot" doctor --help)"
+  grep -qF 'README.md' <<< "$("$dot" export --help)"
+  grep -qF './-h' <<< "$("$dot" export --help)"
+
+  # Mid-argument --help works without side effects; compatibility symlinks match identically.
+  [[ "$("$dot" init omarchy --help)" == "$("$dot" init --help)" ]]
+  [[ "$("$dot" stow personal --help)" == "$stow_h" ]]
+  [[ "$("$dot" export /nonexistent/dir --help)" == "$("$dot" export --help)" ]]
+  [[ "$("$dot" export -- -h)" == "$("$dot" export --help)" ]]
+  for c in init update doctor migrate export; do
+    [[ "$("$repo_dir/dot/bin/dot-$c" --help)" == "$("$dot" "$c" --help)" ]]
+  done
+
+  # Live flag-parsing checks for documented --target=DIR, --from=DIR, and -n spellings.
+  help_t="$scratch/help-flag-target"
+  mkdir -p "$help_t"
+  "$dot" stow client --target="$help_t" -n >/dev/null 2>&1
+  "$dot" migrate --from="$scratch/missing-old-repo" --target="$help_t" >/dev/null
+  [[ -z "$(ls -A "$help_t")" ]]
+
+  # Invalid help invocations and missing args write concise usage to stderr with exit 2 and empty stdout.
+  # Explicit || exit 1 ensures Bash 3.2 fails immediately on wrong exit codes inside a subshell.
+  help_out="$scratch/help-err.out"
+  help_err="$scratch/help-err.err"
+
+  set +e; "$dot" >"$help_out" 2>"$help_err"; rc=$?; set -e
+  [[ $rc -eq 2 ]] || exit 1
+  [[ ! -s "$help_out" ]] || exit 1
+  grep -qF "Run 'dot --help'" "$help_err"
+
+  set +e; "$dot" help bogus >"$help_out" 2>"$help_err"; rc=$?; set -e
+  [[ $rc -eq 2 ]] || exit 1
+  [[ ! -s "$help_out" ]] || exit 1
+  grep -qF 'Unknown command: bogus' "$help_err"
+  grep -qF "Run 'dot --help'" "$help_err"
+
+  set +e; "$dot" --help bogus >"$help_out" 2>"$help_err"; rc=$?; set -e
+  [[ $rc -eq 2 ]] || exit 1
+  [[ ! -s "$help_out" ]] || exit 1
+  grep -qF 'Unknown command: bogus' "$help_err"
+
+  set +e; "$dot" help init extra >"$help_out" 2>"$help_err"; rc=$?; set -e
+  [[ $rc -eq 2 ]] || exit 1
+  [[ ! -s "$help_out" ]] || exit 1
+  grep -qF 'Unexpected argument: extra' "$help_err"
+  grep -qF "Run 'dot init --help'" "$help_err"
+
+  set +e; "$dot" help help extra >"$help_out" 2>"$help_err"; rc=$?; set -e
+  [[ $rc -eq 2 ]] || exit 1
+  [[ ! -s "$help_out" ]] || exit 1
+  grep -qF 'Unexpected argument: extra' "$help_err"
+
+  set +e; "$dot" restow >"$help_out" 2>"$help_err"; rc=$?; set -e
+  [[ $rc -eq 2 ]] || exit 1
+  [[ ! -s "$help_out" ]] || exit 1
+  grep -qF 'Usage: dot restow' "$help_err"
+  grep -qF "Run 'dot restow --help'" "$help_err"
+
+  set +e; "$dot" export a b >"$help_out" 2>"$help_err"; rc=$?; set -e
+  [[ $rc -eq 2 ]] || exit 1
+  [[ ! -s "$help_out" ]] || exit 1
+  grep -qF 'Usage: dot export DIR' "$help_err"
+  grep -qF "Run 'dot export --help'" "$help_err"
+
+  # Real PTY emits ANSI colors when NO_COLOR is unset and plain text under NO_COLOR=0 or 1.
+  if command -v python3 >/dev/null 2>&1; then
+    tty_ov="$(python3 "$pty_driver" --env "NO_COLOR=" -- "$dot" --help)"
+    grep -qF $'\033[1;34m' <<< "$tty_ov"
+    grep -qF $'\033[0;36m' <<< "$tty_ov"
+
+    for nc_val in 0 1; do
+      nc_ov="$(python3 "$pty_driver" --env "NO_COLOR=$nc_val" -- "$dot" --help)"
+      if grep -q $'\033' <<< "$nc_ov"; then
+        printf 'Expected NO_COLOR=%s to disable ANSI escapes in dot --help on a TTY.\n' "$nc_val" >&2; exit 1
+      fi
+      grep -qF 'LIFECYCLE COMMANDS' <<< "$nc_ov"
+    done
+  fi
+)
+printf 'Passed CLI help guide checks\n'
