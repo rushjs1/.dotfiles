@@ -986,6 +986,218 @@ fi
 [[ -x "$scratch/export source worktree/dot/bin/dot" ]]
 "$copy_repo/dot/bin/dot" export "$export_repo" > /dev/null
 [[ -f "$export_repo/home/.agents/skills/handoffs/SKILL.md" && ! -e "$export_repo/home/.agents/skills/handoffs/.DS_Store" ]]
+
+# 12b. Standalone exported install.sh: CLI flags, real skill copies (including empty/non-overlapping
+#      and npx-style symlinks), --skip-packages without brew, interactive PTY y/n/EOF, old folded
+#      configs, skill add/rename/delete pruning, hard blockers, missing stow, injected mv failure,
+#      and trailing-newline home backup.
+export_help="$("$export_repo/install.sh" --help)"
+grep -qF -- '--backup-conflicts' <<< "$export_help"
+grep -qF -- '--skip-packages' <<< "$export_help"
+set +e; "$export_repo/install.sh" --bogus-flag >/dev/null 2>&1; exp_bad_rc=$?; set -e
+[[ "$exp_bad_rc" -eq 2 ]]
+
+# Restricted PATH with stow + perl + POSIX tools and NO brew at all (proves --skip-packages bypasses Brew).
+export_nobrew_bin="$scratch/export-nobrew-bin"
+make_tool_bin "$export_nobrew_bin" bash env stow perl cat find awk grep rm mv mktemp mkdir cp ln chmod readlink dirname basename date rmdir
+
+exp_sk_home="$scratch/export-skill-copies"
+mkdir -p \
+  "$exp_sk_home/.agents/skills/handoffs" \
+  "$exp_sk_home/.claude/skills/handoffs" \
+  "$exp_sk_home/.agents/skills/simplification" \
+  "$exp_sk_home/.agents/skills/incremental-commits" \
+  "$exp_sk_home/.agents/skills/third-party" \
+  "$exp_sk_home/.claude/skills"
+printf 'local-client-zshrc\n' > "$exp_sk_home/.zshrc"
+printf '# copy handoffs\n' > "$exp_sk_home/.agents/skills/handoffs/SKILL.md"
+printf 'precious-note\n' > "$exp_sk_home/.agents/skills/handoffs/note.txt"
+printf '# copy claude handoffs\n' > "$exp_sk_home/.claude/skills/handoffs/SKILL.md"
+printf '# copy simplification\n' > "$exp_sk_home/.agents/skills/simplification/SKILL.md"
+ln -s "../../.agents/skills/simplification" "$exp_sk_home/.claude/skills/simplification"
+# Empty/non-overlapping real skill directory (no SKILL.md) must ALSO be backed up, never mixed with nested links.
+printf 'user-only\n' > "$exp_sk_home/.agents/skills/incremental-commits/local-note.txt"
+printf '# third party\n' > "$exp_sk_home/.agents/skills/third-party/SKILL.md"
+ln -s "../../.agents/skills/third-party" "$exp_sk_home/.claude/skills/third-party"
+
+: > "$scratch/export-brew.log"
+if exp_refuse="$(HOME="$exp_sk_home" PATH="$export_stubs:$PATH" "$export_repo/install.sh" 2>&1)"; then
+  printf 'Expected exported install.sh without --backup-conflicts to refuse skill copies.\n' >&2; exit 1
+fi
+[[ ! -s "$scratch/export-brew.log" ]]
+grep -qF -- '--backup-conflicts' <<< "$exp_refuse"
+[[ ! -d "$exp_sk_home/.dotfiles-backups" && ! -L "$exp_sk_home/.agents/skills/incremental-commits" ]]
+[[ ! -e "$exp_sk_home/.agents/skills/incremental-commits/SKILL.md" ]]
+
+# Dry-run with --backup-conflicts --skip-packages previews everything with zero mutations.
+exp_dry="$(HOME="$exp_sk_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --dry-run --backup-conflicts --skip-packages)"
+grep -qF 'WOULD BACK UP: .zshrc (conflict_file)' <<< "$exp_dry"
+grep -qF 'WOULD BACK UP: .agents/skills/handoffs (conflict_skill_dir)' <<< "$exp_dry"
+grep -qF 'WOULD BACK UP: .claude/skills/handoffs (conflict_skill_dir)' <<< "$exp_dry"
+grep -qF 'WOULD BACK UP: .agents/skills/incremental-commits (conflict_skill_dir)' <<< "$exp_dry"
+grep -qF 'WOULD BACK UP: .claude/skills/simplification (conflict_symlink)' <<< "$exp_dry"
+grep -qF 'LINK: .agents/skills/handoffs =>' <<< "$exp_dry"
+[[ ! -d "$exp_sk_home/.dotfiles-backups" && ! -L "$exp_sk_home/.zshrc" ]]
+
+# Live --backup-conflicts --skip-packages succeeds with NO brew on PATH, preserves extra files & siblings.
+HOME="$exp_sk_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null
+[[ -L "$exp_sk_home/.zshrc" ]]
+for allowed in handoffs incremental-commits simplification; do
+  [[ -L "$exp_sk_home/.agents/skills/$allowed" && -L "$exp_sk_home/.claude/skills/$allowed" ]]
+  cmp -s "$repo_dir/skills/$allowed/SKILL.md" "$exp_sk_home/.agents/skills/$allowed/SKILL.md"
+  cmp -s "$repo_dir/skills/$allowed/SKILL.md" "$exp_sk_home/.claude/skills/$allowed/SKILL.md"
+done
+[[ -f "$exp_sk_home/.agents/skills/third-party/SKILL.md" && ! -L "$exp_sk_home/.agents/skills/third-party" ]]
+[[ "$(readlink "$exp_sk_home/.claude/skills/third-party")" == "../../.agents/skills/third-party" ]]
+exp_bk="$(find "$exp_sk_home/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ "$(cat "$exp_bk/.zshrc")" == "local-client-zshrc" ]]
+[[ "$(cat "$exp_bk/.agents/skills/handoffs/note.txt")" == "precious-note" ]]
+[[ "$(cat "$exp_bk/.agents/skills/incremental-commits/local-note.txt")" == "user-only" ]]
+[[ -f "$exp_bk/.claude/skills/handoffs/SKILL.md" ]]
+[[ -L "$exp_bk/.claude/skills/simplification" && "$(readlink "$exp_bk/.claude/skills/simplification")" == "../../.agents/skills/simplification" ]]
+
+# Second run (even on folded .config/nvim, .config/ghostty, .config/zsh) is a clean no-op with zero new backups.
+[[ -L "$exp_sk_home/.config/nvim" && -L "$exp_sk_home/.config/ghostty" && -L "$exp_sk_home/.config/zsh" ]]
+HOME="$exp_sk_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null
+[[ "$(find "$exp_sk_home/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1 ]]
+
+# Periodic skill add, rename, and delete: new skill links, removed/renamed dangling owned links prune,
+# old Claude alias to home/.agents/skills/<old> prunes, foreign dangling npx link survives.
+exp_mut="$scratch/export-mutable"
+cp -RP "$export_repo" "$exp_mut"
+exp_life_home="$scratch/export-lifecycle-home"
+mkdir -p "$exp_life_home"
+HOME="$exp_life_home" PATH="$export_nobrew_bin" "$exp_mut/install.sh" --skip-packages >/dev/null
+mkdir -p "$exp_life_home/.agents/skills/third-party"
+printf '# keep-3p\n' > "$exp_life_home/.agents/skills/third-party/SKILL.md"
+ln -s "../../.agents/skills/ghost-third-party" "$exp_life_home/.claude/skills/ghost-third-party"
+
+mkdir -p "$exp_mut/home/.agents/skills/fresh-skill"
+printf '# fresh\n' > "$exp_mut/home/.agents/skills/fresh-skill/SKILL.md"
+ln -s "../../.agents/skills/fresh-skill" "$exp_mut/home/.claude/skills/fresh-skill"
+HOME="$exp_life_home" PATH="$export_nobrew_bin" "$exp_mut/install.sh" --skip-packages >/dev/null
+[[ -L "$exp_life_home/.agents/skills/fresh-skill" && -L "$exp_life_home/.claude/skills/fresh-skill" ]]
+cmp -s "$exp_mut/home/.agents/skills/fresh-skill/SKILL.md" "$exp_life_home/.claude/skills/fresh-skill/SKILL.md"
+
+# Rename fresh-skill -> renamed-skill and simulate an old direct-alias dangling Claude link.
+mv "$exp_mut/home/.agents/skills/fresh-skill" "$exp_mut/home/.agents/skills/renamed-skill"
+rm -f "$exp_mut/home/.claude/skills/fresh-skill"
+ln -s "../../.agents/skills/renamed-skill" "$exp_mut/home/.claude/skills/renamed-skill"
+ln -s "../../../export-mutable/home/.agents/skills/legacy-direct" "$exp_life_home/.claude/skills/legacy-direct"
+
+exp_ren_dry="$(HOME="$exp_life_home" PATH="$export_nobrew_bin" "$exp_mut/install.sh" --dry-run --skip-packages)"
+grep -qF 'PRUNE: .agents/skills/fresh-skill' <<< "$exp_ren_dry"
+grep -qF 'PRUNE: .claude/skills/fresh-skill' <<< "$exp_ren_dry"
+grep -qF 'PRUNE: .claude/skills/legacy-direct' <<< "$exp_ren_dry"
+grep -qF 'LINK: .agents/skills/renamed-skill =>' <<< "$exp_ren_dry"
+[[ -L "$exp_life_home/.agents/skills/fresh-skill" ]]
+
+HOME="$exp_life_home" PATH="$export_nobrew_bin" "$exp_mut/install.sh" --skip-packages >/dev/null
+[[ ! -L "$exp_life_home/.agents/skills/fresh-skill" && ! -L "$exp_life_home/.claude/skills/fresh-skill" ]]
+[[ ! -L "$exp_life_home/.claude/skills/legacy-direct" ]]
+[[ -L "$exp_life_home/.agents/skills/renamed-skill" && -L "$exp_life_home/.claude/skills/renamed-skill" ]]
+[[ -L "$exp_life_home/.claude/skills/ghost-third-party" ]]
+[[ -f "$exp_life_home/.agents/skills/third-party/SKILL.md" ]]
+
+# Interactive PTY y/n/EOF on exported install.sh with real skill copy.
+if command -v python3 >/dev/null 2>&1; then
+  exp_pty="$scratch/export-pty-home"
+  mkdir -p "$exp_pty/.agents/skills/handoffs"
+  printf '# pty-copy\n' > "$exp_pty/.agents/skills/handoffs/SKILL.md"
+  printf 'pty-extra\n' > "$exp_pty/.agents/skills/handoffs/extra.txt"
+  python3 "$pty_driver" --expect-rc 1 --env "HOME=$exp_pty" --env "PATH=$export_nobrew_bin" \
+    --reply '[y/N]=n' -- "$export_repo/install.sh" --skip-packages >/dev/null
+  [[ -d "$exp_pty/.agents/skills/handoffs" && ! -L "$exp_pty/.agents/skills/handoffs" && ! -d "$exp_pty/.dotfiles-backups" ]]
+  python3 "$pty_driver" --expect-rc 1 --env "HOME=$exp_pty" --env "PATH=$export_nobrew_bin" \
+    --eof-after '[y/N]' -- "$export_repo/install.sh" --skip-packages >/dev/null
+  [[ -d "$exp_pty/.agents/skills/handoffs" && ! -L "$exp_pty/.agents/skills/handoffs" && ! -d "$exp_pty/.dotfiles-backups" ]]
+  python3 "$pty_driver" --env "HOME=$exp_pty" --env "PATH=$export_nobrew_bin" \
+    --reply '[y/N]=y' -- "$export_repo/install.sh" --skip-packages >/dev/null
+  [[ -L "$exp_pty/.agents/skills/handoffs" ]]
+  exp_pty_bk="$(find "$exp_pty/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  [[ "$(cat "$exp_pty_bk/.agents/skills/handoffs/extra.txt")" == "pty-extra" ]]
+fi
+
+# Hard blockers on exported install.sh refuse with zero backups even with --backup-conflicts.
+exp_cfgdir="$scratch/export-cfgdir"
+mkdir -p "$exp_cfgdir/.zshrc" "$exp_cfgdir/.agents/skills/handoffs"
+printf '# copy\n' > "$exp_cfgdir/.agents/skills/handoffs/SKILL.md"
+if HOME="$exp_cfgdir" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
+  printf 'Expected exported install.sh to refuse real directory at .zshrc.\n' >&2; exit 1
+fi
+[[ -d "$exp_cfgdir/.zshrc" && -f "$exp_cfgdir/.agents/skills/handoffs/SKILL.md" && ! -d "$exp_cfgdir/.dotfiles-backups" ]]
+
+exp_symroot="$scratch/export-symroot"
+exp_symext="$scratch/export-symext"
+mkdir -p "$exp_symroot/.agents" "$exp_symext"
+ln -s "$exp_symext" "$exp_symroot/.agents/skills"
+if HOME="$exp_symroot" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
+  printf 'Expected exported install.sh to refuse symlinked .agents/skills root.\n' >&2; exit 1
+fi
+[[ -L "$exp_symroot/.agents/skills" && ! -d "$exp_symroot/.dotfiles-backups" ]]
+
+exp_symbk="$scratch/export-symbk"
+exp_symbk_ext="$scratch/export-symbk-ext"
+mkdir -p "$exp_symbk/.agents/skills/handoffs" "$exp_symbk_ext"
+printf '# copy\n' > "$exp_symbk/.agents/skills/handoffs/SKILL.md"
+ln -s "$exp_symbk_ext" "$exp_symbk/.dotfiles-backups"
+if HOME="$exp_symbk" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
+  printf 'Expected exported install.sh to refuse symlinked .dotfiles-backups.\n' >&2; exit 1
+fi
+[[ -f "$exp_symbk/.agents/skills/handoffs/SKILL.md" && -z "$(ls -A "$exp_symbk_ext")" ]]
+
+# Missing stow with --skip-packages --backup-conflicts fails BEFORE moving any backups.
+exp_nostow_bin="$scratch/export-nostow-bin"
+make_tool_bin "$exp_nostow_bin" bash env perl cat find awk grep rm mv mktemp mkdir cp ln chmod readlink dirname basename date rmdir
+exp_nostow_home="$scratch/export-nostow-home"
+mkdir -p "$exp_nostow_home/.agents/skills/handoffs"
+printf '# keep\n' > "$exp_nostow_home/.agents/skills/handoffs/SKILL.md"
+if HOME="$exp_nostow_home" PATH="$exp_nostow_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
+  printf 'Expected exported install.sh with missing stow to fail.\n' >&2; exit 1
+fi
+[[ -f "$exp_nostow_home/.agents/skills/handoffs/SKILL.md" && ! -d "$exp_nostow_home/.dotfiles-backups" ]]
+
+# Injected second-mv failure preserves first backup and reports count.
+exp_mvfail_bin="$scratch/export-mvfail-bin"
+cp -RP "$export_nobrew_bin" "$exp_mvfail_bin"
+rm -f "$exp_mvfail_bin/mv"
+real_mv_exp="$(command -v mv)"
+cat > "$exp_mvfail_bin/mv" <<STUB
+#!/usr/bin/env bash
+for a in "\$@"; do
+  case "\$a" in */.claude/skills/handoffs) exit 1 ;; esac
+done
+exec "$real_mv_exp" "\$@"
+STUB
+chmod +x "$exp_mvfail_bin/mv"
+exp_mvfail_home="$scratch/export-mvfail-home"
+mkdir -p "$exp_mvfail_home/.agents/skills/handoffs" "$exp_mvfail_home/.claude/skills/handoffs"
+printf '# a\n' > "$exp_mvfail_home/.agents/skills/handoffs/SKILL.md"
+printf '# b\n' > "$exp_mvfail_home/.claude/skills/handoffs/SKILL.md"
+if exp_mv_out="$(HOME="$exp_mvfail_home" PATH="$exp_mvfail_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages 2>&1)"; then
+  printf 'Expected injected mv failure to abort exported install.sh.\n' >&2; exit 1
+fi
+grep -qF '1 completed backup(s) remain in' <<< "$exp_mv_out"
+[[ -f "$exp_mvfail_home/.claude/skills/handoffs/SKILL.md" ]]
+exp_mv_bk="$(find "$exp_mvfail_home/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ -f "$exp_mv_bk/.agents/skills/handoffs/SKILL.md" ]]
+
+# Trailing-newline HOME with real skill copy backup succeeds without redirecting to sibling dir.
+exp_nl_sib="$scratch/export-nl-bk-home"
+exp_nl_home="${exp_nl_sib}"$'\n'
+mkdir -p "$exp_nl_sib" "$exp_nl_home/.agents/skills/handoffs"
+printf '# nl-copy\n' > "$exp_nl_home/.agents/skills/handoffs/SKILL.md"
+HOME="$exp_nl_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null
+[[ -L "$exp_nl_home/.agents/skills/handoffs" ]]
+[[ -z "$(ls -A "$exp_nl_sib")" ]]
+exp_nl_bk=""
+for d in "$exp_nl_home/.dotfiles-backups"/*; do
+  exp_nl_bk="$d"
+  break
+done
+[[ -d "$exp_nl_bk" && -f "$exp_nl_bk/.agents/skills/handoffs/SKILL.md" ]] || exit 1
+rm -rf "$exp_nl_sib" "$exp_nl_home"
+
 printf 'Passed client export checks\n'
 
 # 13. Shared profile evidence, verified legacy detector, structured preflight blockers, and symlink aliases.

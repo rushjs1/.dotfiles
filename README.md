@@ -63,11 +63,12 @@ Preview what a profile will link without creating directories or modifying files
 	dot/bin/dot stow omarchy --dry-run
 ```
 
-Apply links, prune stale owned links after file or directory renames, or remove owned links:
+Apply links, prune stale owned links after file or directory renames, back up conflicting local files or real skill copies, or remove owned links:
 
 ```bash
 	dot/bin/dot stow omarchy
 	dot/bin/dot restow omarchy
+	dot/bin/dot restow omarchy --backup-conflicts
 	dot/bin/dot unstow omarchy
 ```
 
@@ -101,7 +102,12 @@ After initialization on `personal` and `omarchy`, `~/.dotfiles/dot/bin` is prepe
 	dot update --skip-pull      # refresh packages and links from the current local checkout
 ```
 
-On a fresh Omarchy installation, stock default files may already exist at paths this repository manages (such as `~/.config/ghostty/config`, `~/.config/hypr/bindings.lua`, `~/.config/hypr/input.lua`, and `~/.config/omarchy/shell.json`). `dot init` refuses to overwrite existing files: in an interactive terminal it prompts before backing them up to `~/.dotfiles-backups/init-conflicts-<timestamp>/`, and in non-interactive mode it exits without changes until you pass `--backup-conflicts` or move them aside manually. Existing directories at managed leaf paths and legacy pre-Stow symlinks always require manual review or `dot migrate --apply`.
+On a fresh Omarchy installation, stock default files may already exist at paths this repository manages (such as `~/.config/ghostty/config`, `~/.config/hypr/bindings.lua`, `~/.config/hypr/input.lua`, and `~/.config/omarchy/shell.json`). Real copies of agent skills may also exist at managed skill paths (such as `~/.agents/skills/<name>` or `~/.claude/skills/<name>`). `dot init` refuses to overwrite existing files or skill copies: in an interactive terminal it prompts before backing them up to `~/.dotfiles-backups/init-conflicts-<timestamp>/`, and in non-interactive mode it exits without changes until you pass `--backup-conflicts` or move them aside manually. On an already-initialized machine, use `dot restow <profile> --backup-conflicts` for a links-only repair without re-running package or runtime steps. Non-skill directories at config file paths, symlinked shared or skill roots (such as `~/.config` or `~/.agents/skills`), and legacy pre-Stow symlinks always require manual review or `dot migrate --apply`.
+
+### Add or remove skills
+
+- **Personal and Omarchy (`personal`, `omarchy`)**: add `skills/<name>/SKILL.md` (or remove it) and run `dot restow <profile>`. If a local real copy or foreign symlink exists at that skill path, run `dot restow <profile> --backup-conflicts` to back it up into `~/.dotfiles-backups/` and link the canonical skill.
+- **Client and `dotfiles-minimal` (`client`)**: add `skills/<name>/SKILL.md`, add `<name>` to `@CLIENT_SKILLS` in `dot/lib/inspect.pl`, and run `dot export ~/dotfiles-minimal` (then review, commit, and push `dotfiles-minimal`). On the client Mac, pull `dotfiles-minimal` and run `~/.dotfiles/install.sh --skip-packages` (or `~/.dotfiles/install.sh --backup-conflicts --skip-packages` if local skill copies exist). Removing a skill from `@CLIENT_SKILLS` prunes its old link on `dot restow client` and on the next exported `install.sh` run.
 
 Passing `--target DIR` to `dot init` or `dot update` with a directory other than `$HOME` runs in settings-only mode and skips host package managers, NVM, Valet, and `fc-cache`.
 
@@ -113,7 +119,7 @@ The client Mac clones [dotfiles-minimal](https://github.com/rushjs1/dotfiles-min
 	dot/bin/dot export ~/dotfiles-minimal
 ```
 
-The target must be the root of a separate Git checkout with no uncommitted, untracked, or ignored files, no submodules, and no `assume-unchanged` or `skip-worktree` entries. `dot export` refuses this repository, its worktrees, and any folder inside or around it. `dot export` links the `client` profile into a temporary folder, copies the real files into `home/`, and replaces everything in the target except `.git`. It leaves out the Git fragment, the Gemini and Pi skill folders, and Finder `.DS_Store` files, and links `.claude/skills` to `.agents/skills`. `Brewfile` comes from `packages/Brewfile.client`, and `install.sh` and `README.md` come from `exports/client/`. Review the result with `git -C ~/dotfiles-minimal status --untracked-files=all` and `git -C ~/dotfiles-minimal diff` (then inspect `git -C ~/dotfiles-minimal diff --cached` after staging new files), and commit and push it yourself.
+The target must be the root of a separate Git checkout with no uncommitted, untracked, or ignored files, no submodules, and no `assume-unchanged` or `skip-worktree` entries. `dot export` refuses this repository, its worktrees, and any folder inside or around it. `dot export` links the `client` profile into a temporary folder, copies the real files into `home/`, and replaces everything in the target except `.git`. It leaves out the Git fragment, the Gemini and Pi skill folders, and Finder `.DS_Store` files, and links `.claude/skills` to `.agents/skills`. `Brewfile` comes from `packages/Brewfile.client`, and `install.sh` and `README.md` come from `exports/client/` (including `--backup-conflicts`, `--skip-packages`, `--dry-run`, interactive conflict backup prompts, and dangling link pruning). Review the result with `git -C ~/dotfiles-minimal status --untracked-files=all` and `git -C ~/dotfiles-minimal diff` (then inspect `git -C ~/dotfiles-minimal diff --cached` after staging new files), and commit and push it yourself.
 
 ## Migrate an existing machine
 
