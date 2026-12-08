@@ -14,14 +14,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 assert_linked_to() {
   local target_path="$1"
   local expected_source="$2"
-  [[ -L "$target_path" ]] || {
-    printf 'Expected symlink at %s\n' "$target_path" >&2
-    exit 1
-  }
-  cmp -s "$expected_source" "$target_path" || {
-    printf 'Content mismatch: %s vs %s\n' "$target_path" "$expected_source" >&2
-    exit 1
-  }
+  [[ -L "$target_path" ]] || fail 'Expected symlink at %s\n' "$target_path"
+  cmp -s "$expected_source" "$target_path" || fail 'Content mismatch: %s vs %s\n' "$target_path" "$expected_source"
 }
 
 # 1. Profile stow, dry-run, idempotency, and unstow (including spaces in target path).
@@ -110,19 +104,13 @@ done
 target="$scratch/conflicts"
 mkdir -p "$target/.config/omarchy"
 printf 'existing config\n' > "$target/.config/omarchy/shell.json"
-if "$dot" stow omarchy --target "$target" > "$scratch/conflict.log" 2>&1; then
-  printf 'Expected Stow to reject an existing regular file.\n' >&2
-  exit 1
-fi
+if "$dot" stow omarchy --target "$target" > "$scratch/conflict.log" 2>&1; then fail 'Expected Stow to reject an existing regular file.\n'; fi
 [[ "$(cat "$target/.config/omarchy/shell.json")" == 'existing config' ]]
 [[ -z "$(find "$target" -type l -print)" ]]
 
 printf 'existing shell\n' > "$scratch/old.zshrc"
 ln -s "$scratch/old.zshrc" "$target/.zshrc"
-if "$dot" stow personal --target "$target" > "$scratch/conflict.log" 2>&1; then
-  printf 'Expected Stow to reject a foreign symlink.\n' >&2
-  exit 1
-fi
+if "$dot" stow personal --target "$target" > "$scratch/conflict.log" 2>&1; then fail 'Expected Stow to reject a foreign symlink.\n'; fi
 [[ "$(readlink "$target/.zshrc")" == "$scratch/old.zshrc" ]]
 [[ ! -e "$target/.ideavimrc" && ! -L "$target/.ideavimrc" ]]
 printf 'Passed conflict checks\n'
@@ -208,16 +196,11 @@ mkdir -p "$inst_stubs"
 if [[ -r /etc/os-release ]] && (ID=""; source /etc/os-release && [[ "${ID:-}" == "omarchy" ]]); then
   om_home="$scratch/inst-omarchy"
   mkdir -p "$om_home"
-  cat > "$inst_stubs/omarchy" <<EOF
-#!/usr/bin/env bash
+  write_stub "$inst_stubs/omarchy" <<EOF
 printf 'omarchy %s\n' "\$*" >> "$inst_log"
 [[ ! -e "$om_home/.zshrc" ]] || { printf 'zshrc existed before omarchy pkg add!\n' >&2; exit 1; }
 EOF
-  cat > "$inst_stubs/fc-cache" <<EOF
-#!/usr/bin/env bash
-printf 'fc-cache %s\n' "\$*" >> "$inst_log"
-EOF
-  chmod +x "$inst_stubs/omarchy" "$inst_stubs/fc-cache"
+  logging_stubs "$inst_stubs" "$inst_log" fc-cache
 
   HOME="$om_home" PATH="$inst_stubs:$PATH" "$repo_dir/install.sh" >/dev/null
   grep -qF 'omarchy pkg add stow omarchy-zsh zsh-autosuggestions' "$inst_log"
@@ -225,28 +208,18 @@ EOF
   assert_linked_to "$om_home/.config/hypr/bindings.lua" "$repo_dir/home/omarchy/.config/hypr/bindings.lua"
   assert_linked_to "$om_home/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
 
-  if HOME="$om_home" PATH="$inst_stubs:$PATH" "$repo_dir/install.sh" client >/dev/null 2>&1; then
-    printf 'Expected install.sh client to fail on Omarchy.\n' >&2
-    exit 1
-  fi
+  if HOME="$om_home" PATH="$inst_stubs:$PATH" "$repo_dir/install.sh" client >/dev/null 2>&1; then fail 'Expected install.sh client to fail on Omarchy.\n'; fi
 fi
 
 mac_stubs="$scratch/mac-stubs"
 mac_home="$scratch/inst-mac-personal"
 mac_log="$scratch/mac.log"
 mkdir -p "$mac_stubs" "$mac_home/.nvm"
-cat > "$mac_stubs/uname" <<'EOF'
-#!/usr/bin/env bash
-printf 'Darwin\n'
-EOF
-cat > "$mac_stubs/brew" <<EOF
-#!/usr/bin/env bash
-printf 'brew %s\n' "\$*" >> "$mac_log"
-EOF
+write_stub "$mac_stubs/uname" <<<"printf 'Darwin\n'"
+logging_stubs "$mac_stubs" "$mac_log" brew
 cat > "$mac_home/.nvm/nvm.sh" <<EOF
 nvm() { printf 'nvm %s\n' "\$*" >> "$mac_log"; }
 EOF
-chmod +x "$mac_stubs/uname" "$mac_stubs/brew"
 
 HOME="$mac_home" PATH="$mac_stubs:$PATH" "$repo_dir/install.sh" >/dev/null
 grep -qF "brew bundle --no-upgrade --file=$repo_dir/packages/Brewfile.personal" "$mac_log"
@@ -328,10 +301,7 @@ assert_linked_to "$own_target/.config/herdr/config.toml/sub.toml" "$own_repo/hom
 rm -f "$own_repo/home/common/.ideavimrc"
 rm -f "$own_target/.zshrc"
 ln -s "$own_repo/home/full/.zshrc" "$own_target/.zshrc"
-if "$own_repo/dot/bin/dot" restow personal --target "$own_target" > "$scratch/partial.log" 2>&1; then
-  printf 'Expected absolute symlink at .zshrc to fail restow preflight.\n' >&2
-  exit 1
-fi
+if "$own_repo/dot/bin/dot" restow personal --target "$own_target" > "$scratch/partial.log" 2>&1; then fail 'Expected absolute symlink at .zshrc to fail restow preflight.\n'; fi
 [[ -L "$own_target/.ideavimrc" ]]
 rm -f "$own_target/.zshrc"
 "$own_repo/dot/bin/dot" restow personal --target "$own_target"
@@ -409,10 +379,7 @@ assert_linked_to "$f2d_target/.config/new-app/config" "$f2d_repo/home/common/.co
 anc_target="$scratch/anc-target"
 mkdir -p "$anc_target/.config" "$scratch/ext-nvim"
 ln -s "$scratch/ext-nvim" "$anc_target/.config/nvim"
-if "$own_repo/dot/bin/dot" stow personal --target "$anc_target" > "$scratch/anc.log" 2>&1; then
-  printf 'Expected symlinked ancestor directory to fail preflight.\n' >&2
-  exit 1
-fi
+if "$own_repo/dot/bin/dot" stow personal --target "$anc_target" > "$scratch/anc.log" 2>&1; then fail 'Expected symlinked ancestor directory to fail preflight.\n'; fi
 [[ -z "$(ls -A "$scratch/ext-nvim")" ]]
 printf 'Passed exact ownership and rename checks\n'
 
@@ -506,10 +473,7 @@ mig_bad_bk_ext="$scratch/mig-bad-bk-ext"
 mkdir -p "$mig_bad_bk" "$mig_bad_bk_ext"
 ln -s "$repo_dir/.zshrc" "$mig_bad_bk/.zshrc"
 ln -s "$mig_bad_bk_ext" "$mig_bad_bk/.dotfiles-backups"
-if "$dot" migrate --apply --target "$mig_bad_bk" >/dev/null 2>&1; then
-  printf 'Expected dot migrate --apply to refuse symlinked .dotfiles-backups.\n' >&2
-  exit 1
-fi
+if "$dot" migrate --apply --target "$mig_bad_bk" >/dev/null 2>&1; then fail 'Expected dot migrate --apply to refuse symlinked .dotfiles-backups.\n'; fi
 [[ -L "$mig_bad_bk/.zshrc" && -z "$(ls -A "$mig_bad_bk_ext")" ]]
 printf 'Passed migration helper checks\n'
 
@@ -642,10 +606,7 @@ done
 sk_conflict="$scratch/sk-conflict"
 mkdir -p "$sk_conflict/.claude/skills/alpha"
 printf '# alpha\n' > "$sk_conflict/.claude/skills/alpha/SKILL.md"
-if "$sk_repo/dot/bin/dot" stow personal --target "$sk_conflict" > "$scratch/sk-conflict.log" 2>&1; then
-  printf 'Expected real directory at skill path to fail preflight.\n' >&2
-  exit 1
-fi
+if "$sk_repo/dot/bin/dot" stow personal --target "$sk_conflict" > "$scratch/sk-conflict.log" 2>&1; then fail 'Expected real directory at skill path to fail preflight.\n'; fi
 [[ ! -e "$sk_conflict/.ideavimrc" && ! -L "$sk_conflict/.ideavimrc" ]]
 [[ ! -e "$sk_conflict/.agents/skills/alpha" ]]
 printf 'Passed four-root skill checks\n'
@@ -761,28 +722,19 @@ git -C "$export_repo" add stale.txt .gitignore
 git -C "$export_repo" -c user.name=t -c user.email=t@example.com commit -q -m init
 
 printf 'wip\n' > "$export_repo/wip.txt"
-if "$dot" export "$export_repo" >/dev/null 2>&1; then
-  printf 'Expected export to refuse a checkout with uncommitted changes.\n' >&2
-  exit 1
-fi
+if "$dot" export "$export_repo" >/dev/null 2>&1; then fail 'Expected export to refuse a checkout with uncommitted changes.\n'; fi
 [[ -f "$export_repo/stale.txt" ]]
 
 # Refusing untracked files must not depend on status.showUntrackedFiles.
 git -C "$export_repo" config status.showUntrackedFiles no
-if "$dot" export "$export_repo" >/dev/null 2>&1; then
-  printf 'Expected export to refuse untracked files even when status.showUntrackedFiles=no.\n' >&2
-  exit 1
-fi
+if "$dot" export "$export_repo" >/dev/null 2>&1; then fail 'Expected export to refuse untracked files even when status.showUntrackedFiles=no.\n'; fi
 [[ -f "$export_repo/wip.txt" && -f "$export_repo/stale.txt" ]]
 git -C "$export_repo" config --unset status.showUntrackedFiles
 rm "$export_repo/wip.txt"
 
 # Ignored files must also be refused before export deletes everything outside .git.
 printf 'secret=1\n' > "$export_repo/local.env"
-if "$dot" export "$export_repo" >/dev/null 2>&1; then
-  printf 'Expected export to refuse a checkout containing ignored files.\n' >&2
-  exit 1
-fi
+if "$dot" export "$export_repo" >/dev/null 2>&1; then fail 'Expected export to refuse a checkout containing ignored files.\n'; fi
 [[ -f "$export_repo/local.env" && -f "$export_repo/stale.txt" ]]
 rm "$export_repo/local.env"
 
@@ -790,10 +742,7 @@ rm "$export_repo/local.env"
 for index_flag in --assume-unchanged --skip-worktree; do
   git -C "$export_repo" update-index "$index_flag" stale.txt
   printf 'local-edit\n' > "$export_repo/stale.txt"
-  if "$dot" export "$export_repo" >/dev/null 2>&1; then
-    printf 'Expected export to refuse a checkout with %s entries.\n' "$index_flag" >&2
-    exit 1
-  fi
+  if "$dot" export "$export_repo" >/dev/null 2>&1; then fail 'Expected export to refuse a checkout with %s entries.\n' "$index_flag"; fi
   [[ "$(cat "$export_repo/stale.txt")" == "local-edit" ]]
   git -C "$export_repo" update-index "--no-${index_flag#--}" stale.txt
   git -C "$export_repo" checkout -- stale.txt
@@ -811,10 +760,7 @@ git -C "$sub_repo" init -q
 git -C "$sub_repo" -c protocol.file.allow=always submodule add -q "$sub_src" sub
 git -C "$sub_repo" -c user.name=t -c user.email=t@example.com commit -q -m add-sub
 printf 'sub-secret\n' > "$sub_repo/sub/ignored.local"
-if "$dot" export "$sub_repo" >/dev/null 2>&1; then
-  printf 'Expected export to refuse a checkout containing Git submodules.\n' >&2
-  exit 1
-fi
+if "$dot" export "$sub_repo" >/dev/null 2>&1; then fail 'Expected export to refuse a checkout containing Git submodules.\n'; fi
 [[ -f "$sub_repo/sub/ignored.local" ]]
 rm -rf "$sub_src" "$sub_repo"
 
@@ -822,8 +768,7 @@ rm -rf "$sub_src" "$sub_repo"
 real_git="$(command -v git)"
 ls_fail_bin="$scratch/export ls-files fail bin"
 mkdir -p "$ls_fail_bin"
-cat > "$ls_fail_bin/git" <<STUB
-#!/usr/bin/env bash
+write_stub "$ls_fail_bin/git" <<STUB
 for arg in "\$@"; do
   if [[ "\$arg" == "ls-files" ]]; then
     exit 128
@@ -831,11 +776,7 @@ for arg in "\$@"; do
 done
 exec "$real_git" "\$@"
 STUB
-chmod +x "$ls_fail_bin/git"
-if PATH="$ls_fail_bin:$PATH" "$dot" export "$export_repo" >/dev/null 2>&1; then
-  printf 'Expected export to abort when git ls-files fails.\n' >&2
-  exit 1
-fi
+if PATH="$ls_fail_bin:$PATH" "$dot" export "$export_repo" >/dev/null 2>&1; then fail 'Expected export to abort when git ls-files fails.\n'; fi
 [[ -f "$export_repo/stale.txt" ]]
 rm -rf "$ls_fail_bin"
 
@@ -843,19 +784,13 @@ rm -rf "$ls_fail_bin"
 export_repo_nl="${export_repo}"$'\n'
 mkdir -p "$export_repo_nl"
 printf 'keep-nl\n' > "$export_repo_nl/keep.txt"
-if "$dot" export "$export_repo_nl" >/dev/null 2>&1; then
-  printf 'Expected export to refuse a trailing-newline directory instead of hitting its sibling.\n' >&2
-  exit 1
-fi
+if "$dot" export "$export_repo_nl" >/dev/null 2>&1; then fail 'Expected export to refuse a trailing-newline directory instead of hitting its sibling.\n'; fi
 [[ -f "$export_repo/stale.txt" && -z "$(git -C "$export_repo" status --porcelain)" ]]
 [[ -f "$export_repo_nl/keep.txt" ]]
 rm -rf "$export_repo_nl"
 
 refuse_export() {
-  if "$dot" export "$1" >/dev/null 2>&1; then
-    printf 'Expected export to refuse %s\n' "$1" >&2
-    exit 1
-  fi
+  if "$dot" export "$1" >/dev/null 2>&1; then fail 'Expected export to refuse %s\n' "$1"; fi
 }
 not_git="$scratch/export not git"
 mkdir -p "$not_git"
@@ -885,15 +820,9 @@ cmp -s "$repo_dir/home/client/.zshrc" "$export_repo/home/.zshrc"
 cmp -s "$repo_dir/home/client/.config/nvim/lua/john/lazy.lua" "$export_repo/home/.config/nvim/lua/john/lazy.lua"
 cmp -s "$repo_dir/home/common/.config/nvim/init.lua" "$export_repo/home/.config/nvim/init.lua"
 for path in .config/dotfiles .gemini .pi .wezterm.lua .config/nvim/lua/john/extras .config/nvim/after; do
-  [[ ! -e "$export_repo/home/$path" ]] || {
-    printf 'Export should not contain %s\n' "$path" >&2
-    exit 1
-  }
+  [[ ! -e "$export_repo/home/$path" ]] || fail 'Export should not contain %s\n' "$path"
 done
-if grep -rlE 'john\.extras|vue_ls|blade|rushjs1/(diffstream|peek-css|nuxt-goto)' "$export_repo/home"; then
-  printf 'Export contains full-profile Neovim settings.\n' >&2
-  exit 1
-fi
+if grep -rlE 'john\.extras|vue_ls|blade|rushjs1/(diffstream|peek-css|nuxt-goto)' "$export_repo/home"; then fail 'Export contains full-profile Neovim settings.\n'; fi
 
 for allowed in handoffs incremental-commits simplification; do
   [[ -f "$export_repo/home/.agents/skills/$allowed/SKILL.md" && ! -L "$export_repo/home/.agents/skills/$allowed" ]]
@@ -901,20 +830,13 @@ for allowed in handoffs incremental-commits simplification; do
 done
 links="$(find "$export_repo/home" -type l | sort)"
 expected_links="$(printf '%s\n' handoffs incremental-commits simplification | sed "s|^|$export_repo/home/.claude/skills/|")"
-[[ "$links" == "$expected_links" ]] || {
-  printf 'Unexpected symlinks in export:\n%s\n' "$links" >&2
-  exit 1
-}
+[[ "$links" == "$expected_links" ]] || fail 'Unexpected symlinks in export:\n%s\n' "$links"
 
 bash -n "$export_repo/install.sh"
 export_stubs="$scratch/export stubs"
 export_home="$scratch/export home"
 mkdir -p "$export_stubs" "$export_home"
-cat > "$export_stubs/brew" <<STUB
-#!/usr/bin/env bash
-printf 'brew %s\n' "\$*" >> "$scratch/export-brew.log"
-STUB
-chmod +x "$export_stubs/brew"
+logging_stubs "$export_stubs" "$scratch/export-brew.log" brew
 (cd "$scratch" && PATH="$export_stubs:$PATH" HOME="$export_home" "$export_repo/install.sh") > "$scratch/export-install.out"
 grep -qxF "brew bundle --no-upgrade --file=$export_repo/Brewfile" "$scratch/export-brew.log"
 [[ -L "$export_home/.zshrc" ]]
@@ -929,10 +851,7 @@ mkdir -p "$export_adopt_home" "$export_adopt_cwd"
 printf 'local-zshrc\n' > "$export_adopt_home/.zshrc"
 printf '%s\n' '--adopt' > "$export_adopt_home/.stowrc"
 printf '%s\n' '--adopt' > "$export_adopt_cwd/.stowrc"
-if (cd "$export_adopt_cwd" && PATH="$export_stubs:$PATH" HOME="$export_adopt_home" "$export_repo/install.sh") >/dev/null 2>&1; then
-  printf 'Expected exported install.sh to refuse conflicting .zshrc even with ambient --adopt.\n' >&2
-  exit 1
-fi
+if (cd "$export_adopt_cwd" && PATH="$export_stubs:$PATH" HOME="$export_adopt_home" "$export_repo/install.sh") >/dev/null 2>&1; then fail 'Expected exported install.sh to refuse conflicting .zshrc even with ambient --adopt.\n'; fi
 [[ ! -L "$export_adopt_home/.zshrc" && "$(cat "$export_adopt_home/.zshrc")" == "local-zshrc" ]]
 cmp -s "$repo_dir/home/client/.zshrc" "$export_repo/home/.zshrc"
 
@@ -946,11 +865,7 @@ printf 'sibling-zshrc\n' > "$nl_sibling/home/.zshrc"
 git -C "$nl_checkout" init -q
 "$dot" export "$nl_checkout" >/dev/null
 : > "$scratch/export-nl-brew.log"
-cat > "$export_stubs/brew" <<STUB
-#!/usr/bin/env bash
-printf 'brew %s\n' "\$*" >> "$scratch/export-nl-brew.log"
-STUB
-chmod +x "$export_stubs/brew"
+logging_stubs "$export_stubs" "$scratch/export-nl-brew.log" brew
 (cd "$scratch" && PATH="$export_stubs:$PATH" HOME="$nl_home" "$nl_checkout/install.sh") >/dev/null
 [[ "$(cat "$scratch/export-nl-brew.log")" == "brew bundle --no-upgrade --file=${nl_checkout}/Brewfile" ]]
 [[ -L "$nl_home/.zshrc" ]]
@@ -964,10 +879,7 @@ rm -rf "$nl_sibling" "$nl_checkout" "$nl_home"
 git -C "$export_repo" add -A
 git -C "$export_repo" -c user.name=t -c user.email=t@example.com commit -q -m export
 "$dot" export "$export_repo" > /dev/null
-[[ -z "$(git -C "$export_repo" status --porcelain)" ]] || {
-  printf 'Re-exporting an unchanged repository should produce no changes.\n' >&2
-  exit 1
-}
+[[ -z "$(git -C "$export_repo" status --porcelain)" ]] || fail 'Re-exporting an unchanged repository should produce no changes.\n'
 
 # A disposable copy of this repository, so the export can see a linked worktree of its own repository
 # and a Finder file inside a skill folder without touching the real checkout.
@@ -979,10 +891,7 @@ git -C "$copy_repo" init -q
 git -C "$copy_repo" add -A
 git -C "$copy_repo" -c user.name=t -c user.email=t@example.com commit -q -m copy
 git -C "$copy_repo" worktree add -q --detach "$scratch/export source worktree"
-if "$copy_repo/dot/bin/dot" export "$scratch/export source worktree" >/dev/null 2>&1; then
-  printf 'Expected export to refuse a linked worktree of its own repository.\n' >&2
-  exit 1
-fi
+if "$copy_repo/dot/bin/dot" export "$scratch/export source worktree" >/dev/null 2>&1; then fail 'Expected export to refuse a linked worktree of its own repository.\n'; fi
 [[ -x "$scratch/export source worktree/dot/bin/dot" ]]
 "$copy_repo/dot/bin/dot" export "$export_repo" > /dev/null
 [[ -f "$export_repo/home/.agents/skills/handoffs/SKILL.md" && ! -e "$export_repo/home/.agents/skills/handoffs/.DS_Store" ]]
@@ -1021,9 +930,7 @@ printf '# third party\n' > "$exp_sk_home/.agents/skills/third-party/SKILL.md"
 ln -s "../../.agents/skills/third-party" "$exp_sk_home/.claude/skills/third-party"
 
 : > "$scratch/export-brew.log"
-if exp_refuse="$(HOME="$exp_sk_home" PATH="$export_stubs:$PATH" "$export_repo/install.sh" 2>&1)"; then
-  printf 'Expected exported install.sh without --backup-conflicts to refuse skill copies.\n' >&2; exit 1
-fi
+if exp_refuse="$(HOME="$exp_sk_home" PATH="$export_stubs:$PATH" "$export_repo/install.sh" 2>&1)"; then fail 'Expected exported install.sh without --backup-conflicts to refuse skill copies.\n'; fi
 [[ ! -s "$scratch/export-brew.log" ]]
 grep -qF -- '--backup-conflicts' <<< "$exp_refuse"
 [[ ! -d "$exp_sk_home/.dotfiles-backups" && ! -L "$exp_sk_home/.agents/skills/incremental-commits" ]]
@@ -1122,18 +1029,14 @@ fi
 exp_cfgdir="$scratch/export-cfgdir"
 mkdir -p "$exp_cfgdir/.zshrc" "$exp_cfgdir/.agents/skills/handoffs"
 printf '# copy\n' > "$exp_cfgdir/.agents/skills/handoffs/SKILL.md"
-if HOME="$exp_cfgdir" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
-  printf 'Expected exported install.sh to refuse real directory at .zshrc.\n' >&2; exit 1
-fi
+if HOME="$exp_cfgdir" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then fail 'Expected exported install.sh to refuse real directory at .zshrc.\n'; fi
 [[ -d "$exp_cfgdir/.zshrc" && -f "$exp_cfgdir/.agents/skills/handoffs/SKILL.md" && ! -d "$exp_cfgdir/.dotfiles-backups" ]]
 
 exp_symroot="$scratch/export-symroot"
 exp_symext="$scratch/export-symext"
 mkdir -p "$exp_symroot/.agents" "$exp_symext"
 ln -s "$exp_symext" "$exp_symroot/.agents/skills"
-if HOME="$exp_symroot" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
-  printf 'Expected exported install.sh to refuse symlinked .agents/skills root.\n' >&2; exit 1
-fi
+if HOME="$exp_symroot" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then fail 'Expected exported install.sh to refuse symlinked .agents/skills root.\n'; fi
 [[ -L "$exp_symroot/.agents/skills" && ! -d "$exp_symroot/.dotfiles-backups" ]]
 
 exp_symbk="$scratch/export-symbk"
@@ -1141,9 +1044,7 @@ exp_symbk_ext="$scratch/export-symbk-ext"
 mkdir -p "$exp_symbk/.agents/skills/handoffs" "$exp_symbk_ext"
 printf '# copy\n' > "$exp_symbk/.agents/skills/handoffs/SKILL.md"
 ln -s "$exp_symbk_ext" "$exp_symbk/.dotfiles-backups"
-if HOME="$exp_symbk" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
-  printf 'Expected exported install.sh to refuse symlinked .dotfiles-backups.\n' >&2; exit 1
-fi
+if HOME="$exp_symbk" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then fail 'Expected exported install.sh to refuse symlinked .dotfiles-backups.\n'; fi
 [[ -f "$exp_symbk/.agents/skills/handoffs/SKILL.md" && -z "$(ls -A "$exp_symbk_ext")" ]]
 
 # Missing stow with --skip-packages --backup-conflicts fails BEFORE moving any backups.
@@ -1152,9 +1053,7 @@ make_tool_bin "$exp_nostow_bin" bash env perl cat find awk grep rm mv mktemp mkd
 exp_nostow_home="$scratch/export-nostow-home"
 mkdir -p "$exp_nostow_home/.agents/skills/handoffs"
 printf '# keep\n' > "$exp_nostow_home/.agents/skills/handoffs/SKILL.md"
-if HOME="$exp_nostow_home" PATH="$exp_nostow_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
-  printf 'Expected exported install.sh with missing stow to fail.\n' >&2; exit 1
-fi
+if HOME="$exp_nostow_home" PATH="$exp_nostow_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then fail 'Expected exported install.sh with missing stow to fail.\n'; fi
 [[ -f "$exp_nostow_home/.agents/skills/handoffs/SKILL.md" && ! -d "$exp_nostow_home/.dotfiles-backups" ]]
 
 # Injected second-mv failure preserves first backup and reports count.
@@ -1162,21 +1061,17 @@ exp_mvfail_bin="$scratch/export-mvfail-bin"
 cp -RP "$export_nobrew_bin" "$exp_mvfail_bin"
 rm -f "$exp_mvfail_bin/mv"
 real_mv_exp="$(command -v mv)"
-cat > "$exp_mvfail_bin/mv" <<STUB
-#!/usr/bin/env bash
+write_stub "$exp_mvfail_bin/mv" <<STUB
 for a in "\$@"; do
   case "\$a" in */.claude/skills/handoffs) exit 1 ;; esac
 done
 exec "$real_mv_exp" "\$@"
 STUB
-chmod +x "$exp_mvfail_bin/mv"
 exp_mvfail_home="$scratch/export-mvfail-home"
 mkdir -p "$exp_mvfail_home/.agents/skills/handoffs" "$exp_mvfail_home/.claude/skills/handoffs"
 printf '# a\n' > "$exp_mvfail_home/.agents/skills/handoffs/SKILL.md"
 printf '# b\n' > "$exp_mvfail_home/.claude/skills/handoffs/SKILL.md"
-if exp_mv_out="$(HOME="$exp_mvfail_home" PATH="$exp_mvfail_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages 2>&1)"; then
-  printf 'Expected injected mv failure to abort exported install.sh.\n' >&2; exit 1
-fi
+if exp_mv_out="$(HOME="$exp_mvfail_home" PATH="$exp_mvfail_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages 2>&1)"; then fail 'Expected injected mv failure to abort exported install.sh.\n'; fi
 grep -qF '1 completed backup(s) remain in' <<< "$exp_mv_out"
 [[ -f "$exp_mvfail_home/.claude/skills/handoffs/SKILL.md" ]]
 exp_mv_bk="$(find "$exp_mvfail_home/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
@@ -1217,9 +1112,7 @@ exp_local_home="$scratch/export-local-sym"
 exp_local_ext="$scratch/export-local-ext"
 mkdir -p "$exp_local_home" "$exp_local_ext"
 ln -s "$exp_local_ext" "$exp_local_home/.local"
-if HOME="$exp_local_home" PATH="$export_nobrew_bin" "$exp_adv_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
-  printf 'Expected exported install.sh to refuse symlinked .local.\n' >&2; exit 1
-fi
+if HOME="$exp_local_home" PATH="$export_nobrew_bin" "$exp_adv_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then fail 'Expected exported install.sh to refuse symlinked .local.\n'; fi
 [[ -L "$exp_local_home/.local" && ! -d "$exp_local_home/.dotfiles-backups" ]] || exit 1
 
 # Packaged .gitignore replaces backed-up local .gitignore (never leaves ~/.gitignore missing).
@@ -1253,9 +1146,7 @@ mkdir -p "$exp_nc_home"
 cp -RP "$export_repo" "$exp_nc_home/.dotfiles"
 printf 'local-idea\n' > "$exp_nc_home/.ideavimrc"
 ln -s './.dotfiles/home/.zshrc' "$exp_nc_home/.zshrc"
-if HOME="$exp_nc_home" PATH="$export_nobrew_bin" "$exp_nc_home/.dotfiles/install.sh" --skip-packages >/dev/null 2>&1; then
-  printf 'Expected non-canonical ./.dotfiles/home/.zshrc to fail preflight.\n' >&2; exit 1
-fi
+if HOME="$exp_nc_home" PATH="$export_nobrew_bin" "$exp_nc_home/.dotfiles/install.sh" --skip-packages >/dev/null 2>&1; then fail 'Expected non-canonical ./.dotfiles/home/.zshrc to fail preflight.\n'; fi
 [[ ! -d "$exp_nc_home/.dotfiles-backups" ]] || exit 1
 HOME="$exp_nc_home" PATH="$export_nobrew_bin" "$exp_nc_home/.dotfiles/install.sh" --backup-conflicts --skip-packages >/dev/null
 [[ "$(readlink "$exp_nc_home/.zshrc")" == ".dotfiles/home/.zshrc" ]] || exit 1
@@ -1286,9 +1177,7 @@ chmod 700 "$exp_bk000/.dotfiles-backups"
 exp_fifo_home="$scratch/export-fifo-home"
 mkdir -p "$exp_fifo_home"
 mkfifo "$exp_fifo_home/.ideavimrc"
-if HOME="$exp_fifo_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
-  printf 'Expected FIFO at .ideavimrc to be refused.\n' >&2; exit 1
-fi
+if HOME="$exp_fifo_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then fail 'Expected FIFO at .ideavimrc to be refused.\n'; fi
 [[ -p "$exp_fifo_home/.ideavimrc" && ! -d "$exp_fifo_home/.dotfiles-backups" ]] || exit 1
 
 # Stale nested skill link (.agents/skills/handoffs/SKILL.md) and removed folded Code/User are pruned.
@@ -1358,11 +1247,11 @@ printf 'Passed client export checks\n'
   # Empty home and common-only/skills-only homes carry no profile evidence.
   ev_empty="$scratch/ev-empty"
   mkdir -p "$ev_empty/.agents/skills"
-  [[ "$(dot_inspect - profile "$repo_dir" "$ev_empty")" == "none" ]]
+  [[ "$(dot_inspect profile "$repo_dir" "$ev_empty")" == "none" ]]
   ln -s "$repo_dir/skills/handoffs" "$ev_empty/.agents/skills/handoffs"
-  [[ "$(dot_inspect - profile "$repo_dir" "$ev_empty")" == "none" ]]
+  [[ "$(dot_inspect profile "$repo_dir" "$ev_empty")" == "none" ]]
   # Current four-root skill links must NEVER be flagged by legacy-config.
-  dot_inspect "$scratch/leg.out" legacy-config "$repo_dir" "$ev_empty"
+  dot_inspect legacy-config "$repo_dir" "$ev_empty" >"$scratch/leg.out"
   [[ ! -s "$scratch/leg.out" ]]
 
   # Manual bookmark into repo or link behind a foreign symlinked .config must not select a profile.
@@ -1372,7 +1261,7 @@ printf 'Passed client export checks\n'
   ln -s "$repo_dir/home/full/.zshrc" "$ev_book/my-zsh-bookmark"
   ln -s "$ev_foreign_cfg" "$ev_book/.config"
   ln -s "../../../../home/omarchy/.config/omarchy/shell.json" "$ev_foreign_cfg/omarchy/shell.json"
-  [[ "$(dot_inspect - profile "$repo_dir" "$ev_book")" == "none" ]]
+  [[ "$(dot_inspect profile "$repo_dir" "$ev_book")" == "none" ]]
 
   # Stowed personal -> full; stowed omarchy -> omarchy; stowed client -> client.
   ev_per="$scratch/ev-personal"
@@ -1382,12 +1271,12 @@ printf 'Passed client export checks\n'
   "$dot" stow personal --target "$ev_per"
   "$dot" stow omarchy --target "$ev_om"
   "$dot" stow client --target "$ev_cl"
-  [[ "$(dot_inspect - profile "$repo_dir" "$ev_per")" == "full" ]]
-  [[ "$(dot_inspect - profile "$repo_dir" "$ev_om")" == "omarchy" ]]
-  [[ "$(dot_inspect - profile "$repo_dir" "$ev_cl")" == "client" ]]
+  [[ "$(dot_inspect profile "$repo_dir" "$ev_per")" == "full" ]]
+  [[ "$(dot_inspect profile "$repo_dir" "$ev_om")" == "omarchy" ]]
+  [[ "$(dot_inspect profile "$repo_dir" "$ev_cl")" == "client" ]]
 
   # Healthy stowed home has zero legacy config links.
-  dot_inspect "$scratch/leg-om.out" legacy-config "$repo_dir" "$ev_om"
+  dot_inspect legacy-config "$repo_dir" "$ev_om" >"$scratch/leg-om.out"
   [[ ! -s "$scratch/leg-om.out" ]]
 
   # Mixed profile detection (including dangling relative client link alongside full).
@@ -1397,7 +1286,7 @@ printf 'Passed client export checks\n'
   rm -f "$ev_mix/.zshrc"
   rel_client_zsh="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/client/.zshrc" "$ev_mix")"
   ln -s "$rel_client_zsh" "$ev_mix/.zshrc"
-  [[ "$(dot_inspect - profile "$repo_dir" "$ev_mix")" == "mixed" ]]
+  [[ "$(dot_inspect profile "$repo_dir" "$ev_mix")" == "mixed" ]]
 
   # Structured preflight classifies legacy, other_profile, deduplicated parent_symlink,
   # shared/skill parent symlinks, conflict_file, conflict_dir, and conflict_skill_dir.
@@ -1413,12 +1302,12 @@ printf 'Passed client export checks\n'
   mkdir -p "$pf_target/.config/ghostty"
   ln -s "$rel_cl_ghostty" "$pf_target/.config/ghostty/config"
 
-  dot_inspect "$scratch/pf-leg.out" legacy-config "$repo_dir" "$pf_target"
+  dot_inspect legacy-config "$repo_dir" "$pf_target" >"$scratch/pf-leg.out"
   legacy_hits=""
   while IFS= read -r -d '' leg_rel; do legacy_hits+="${leg_rel}|"; done < "$scratch/pf-leg.out"
   [[ "$legacy_hits" == *".gitconfig|"* && "$legacy_hits" == *".zshrc|"* ]]
 
-  dot_inspect "$scratch/pf-blk.out" preflight "$repo_dir" "$pf_target" personal 1
+  dot_inspect preflight "$repo_dir" "$pf_target" personal 1 >"$scratch/pf-blk.out"
   blocker_summary=""
   nvim_anc_count=0
   while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' detail; do
@@ -1444,16 +1333,7 @@ printf 'Passed shared profile and preflight checks\n'
 
 # 14. dot doctor: read-only diagnostics, target-scoped Git checks, mixed profiles, and PATH shadowing.
 doc_stubs="$scratch/doc-stubs"
-mkdir -p "$doc_stubs"
-for tool in stow git zsh nvim; do
-  real_tool="$(command -v "$tool" 2>/dev/null || true)"
-  if [[ -n "$real_tool" ]]; then
-    ln -s "$real_tool" "$doc_stubs/$tool"
-  else
-    printf '#!/bin/sh\nexit 0\n' > "$doc_stubs/$tool"
-    chmod +x "$doc_stubs/$tool"
-  fi
-done
+make_tool_bin --stub-missing "$doc_stubs" stow git zsh nvim
 
 # Healthy stowed home with local Git identity and dot on PATH passes (exit 0).
 doc_ok="$scratch/doc-ok"
@@ -1489,15 +1369,9 @@ git -C "$doc_caller_repo" config user.email 'caller@repo.invalid'
 rm -f "$doc_ok/.gitconfig"
 doc_nogit_out="$(cd "$doc_caller_repo" && TMPDIR="$doc_caller_repo" PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
 grep -qF '[warn] Local ~/.gitconfig not found' <<< "$doc_nogit_out"
-if grep -qF 'caller@repo.invalid' <<< "$doc_nogit_out"; then
-  printf 'Caller repo identity leaked into dot doctor output even via TMPDIR.\n' >&2
-  exit 1
-fi
+if grep -qF 'caller@repo.invalid' <<< "$doc_nogit_out"; then fail 'Caller repo identity leaked into dot doctor output even via TMPDIR.\n'; fi
 doc_reltmp_out="$(cd "$doc_caller_repo" && TMPDIR=. PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
-if grep -qF 'caller@repo.invalid' <<< "$doc_reltmp_out"; then
-  printf 'Caller repo identity leaked into dot doctor output with relative TMPDIR=.\n' >&2
-  exit 1
-fi
+if grep -qF 'caller@repo.invalid' <<< "$doc_reltmp_out"; then fail 'Caller repo identity leaked into dot doctor output with relative TMPDIR=.\n'; fi
 
 # Effective XDG ~/.config/git/config is validated even when ~/.gitconfig is absent.
 cat > "$doc_ok/.config/git/config" <<'EOF'
@@ -1508,10 +1382,7 @@ EOF
 doc_xdg_ok="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
 grep -qF 'XDG Only <xdg-only@example.test>' <<< "$doc_xdg_ok"
 printf '[user\n\tbroken\n' > "$doc_ok/.config/git/config"
-if doc_xdg_bad="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
-  printf 'Expected malformed XDG ~/.config/git/config to fail dot doctor even when ~/.gitconfig is absent.\n' >&2
-  exit 1
-fi
+if doc_xdg_bad="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then fail 'Expected malformed XDG ~/.config/git/config to fail dot doctor even when ~/.gitconfig is absent.\n'; fi
 grep -qF '[fail] Malformed Git configuration' <<< "$doc_xdg_bad"
 rm -f "$doc_ok/.config/git/config"
 
@@ -1525,10 +1396,7 @@ cat > "$doc_ok/.gitconfig" <<'EOF'
 EOF
 doc_empty_id="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
 grep -qF '[warn] Default Git user.name or user.email is empty or incomplete' <<< "$doc_empty_id"
-if grep -qF 'Default Git identity:' <<< "$doc_empty_id" || grep -qF '[info] No default Git identity outside conditional roots' <<< "$doc_empty_id"; then
-  printf 'Empty Git identity values should warn even when includeIf is present.\n' >&2
-  exit 1
-fi
+if grep -qF 'Default Git identity:' <<< "$doc_empty_id" || grep -qF '[info] No default Git identity outside conditional roots' <<< "$doc_empty_id"; then fail 'Empty Git identity values should warn even when includeIf is present.\n'; fi
 
 # Conditional-only includeIf ~/.gitconfig reports info (not failure) outside work repos.
 cat > "$doc_ok/.gitconfig" <<'EOF'
@@ -1540,26 +1408,17 @@ cat > "$doc_ok/.gitconfig" <<'EOF'
 EOF
 doc_cond_out="$(cd "$doc_caller_repo" && TMPDIR="$doc_caller_repo" PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
 grep -qF '[info] No default Git identity outside conditional roots' <<< "$doc_cond_out"
-if grep -qF 'caller@repo.invalid' <<< "$doc_cond_out"; then
-  printf 'Caller repo identity leaked into conditional-only dot doctor output.\n' >&2
-  exit 1
-fi
+if grep -qF 'caller@repo.invalid' <<< "$doc_cond_out"; then fail 'Caller repo identity leaked into conditional-only dot doctor output.\n'; fi
 
 # Malformed ~/.gitconfig fails doctor.
 printf '[user\n\tbroken\n' > "$doc_ok/.gitconfig"
-if doc_badgit="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
-  printf 'Expected malformed ~/.gitconfig to fail dot doctor.\n' >&2
-  exit 1
-fi
+if doc_badgit="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then fail 'Expected malformed ~/.gitconfig to fail dot doctor.\n'; fi
 grep -qF '[fail] Malformed Git configuration' <<< "$doc_badgit"
 
 # Repo-symlinked ~/.gitconfig: legacy link recommends dot migrate; non-legacy repo link (even via directory alias) fails without recommending dot migrate.
 rm -f "$doc_ok/.gitconfig"
 ln -s "$repo_dir/.gitconfig" "$doc_ok/.gitconfig"
-if doc_symgit="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
-  printf 'Expected legacy repo-symlinked ~/.gitconfig to fail dot doctor.\n' >&2
-  exit 1
-fi
+if doc_symgit="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then fail 'Expected legacy repo-symlinked ~/.gitconfig to fail dot doctor.\n'; fi
 grep -qF '[fail] ~/.gitconfig is a legacy symlink into this repository' <<< "$doc_symgit"
 grep -qF 'dot/bin/dot migrate --apply' <<< "$doc_symgit"
 
@@ -1567,15 +1426,9 @@ doc_repo_alias="$scratch/doc-repo-alias"
 ln -s "$repo_dir" "$doc_repo_alias"
 rm -f "$doc_ok/.gitconfig"
 ln -s "$doc_repo_alias/examples/git/gitconfig.work" "$doc_ok/.gitconfig"
-if doc_nonleg="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
-  printf 'Expected non-legacy repo-symlinked ~/.gitconfig via directory alias to fail dot doctor.\n' >&2
-  exit 1
-fi
+if doc_nonleg="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then fail 'Expected non-legacy repo-symlinked ~/.gitconfig via directory alias to fail dot doctor.\n'; fi
 grep -qF '[fail] ~/.gitconfig is a symlink into this repository' <<< "$doc_nonleg"
-if grep -qF 'dot migrate --apply' <<< "$doc_nonleg"; then
-  printf 'Doctor must not recommend dot migrate --apply for non-legacy repo symlinks.\n' >&2
-  exit 1
-fi
+if grep -qF 'dot migrate --apply' <<< "$doc_nonleg"; then fail 'Doctor must not recommend dot migrate --apply for non-legacy repo symlinks.\n'; fi
 
 # Trailing newline in --target still recognizes shared git.inc inclusion cleanly via -z origin records.
 doc_nl="$scratch/doc-nl"$'\n'
@@ -1590,10 +1443,7 @@ rm -rf "$doc_nl"
 # Read-only guarantee on empty target + missing links fail cleanly without creating files.
 doc_empty="$scratch/doc-empty"
 mkdir -p "$doc_empty"
-if doc_empty_out="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor client --target "$doc_empty" 2>&1)"; then
-  printf 'Expected empty target to fail dot doctor.\n' >&2
-  exit 1
-fi
+if doc_empty_out="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor client --target "$doc_empty" 2>&1)"; then fail 'Expected empty target to fail dot doctor.\n'; fi
 [[ -z "$(ls -A "$doc_empty")" ]]
 grep -qF '[fail] Missing' <<< "$doc_empty_out"
 
@@ -1604,23 +1454,13 @@ mkdir -p "$doc_mix"
 rm -f "$doc_mix/.zshrc"
 rel_cl_z="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/client/.zshrc" "$doc_mix")"
 ln -s "$rel_cl_z" "$doc_mix/.zshrc"
-if doc_mix_out="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_mix" 2>&1)"; then
-  printf 'Expected mixed profile links to fail dot doctor.\n' >&2
-  exit 1
-fi
+if doc_mix_out="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_mix" 2>&1)"; then fail 'Expected mixed profile links to fail dot doctor.\n'; fi
 grep -qF '[fail] Mixed profile links detected' <<< "$doc_mix_out"
 
 # Missing required tool (stow) fails doctor without crashing.
 doc_nostow="$scratch/doc-nostow"
-mkdir -p "$doc_nostow"
-for tool in bash env git zsh nvim perl find awk grep rm mv mktemp mkdir cat uname readlink dirname basename; do
-  real_tool="$(command -v "$tool" 2>/dev/null || true)"
-  [[ -n "$real_tool" ]] && ln -s "$real_tool" "$doc_nostow/$tool"
-done
-if doc_ns_out="$(PATH="$doc_nostow" "$dot" doctor client --target "$doc_empty" 2>&1)"; then
-  printf 'Expected missing stow to fail dot doctor.\n' >&2
-  exit 1
-fi
+make_tool_bin "$doc_nostow" bash env git zsh nvim perl find awk grep rm mv mktemp mkdir cat uname readlink dirname basename
+if doc_ns_out="$(PATH="$doc_nostow" "$dot" doctor client --target "$doc_empty" 2>&1)"; then fail 'Expected missing stow to fail dot doctor.\n'; fi
 grep -qF '[fail] Required tool missing: stow' <<< "$doc_ns_out"
 printf 'Passed dot doctor checks\n'
 
@@ -1629,23 +1469,11 @@ printf 'Passed dot doctor checks\n'
 init_stubs="$scratch/init-stubs"
 init_log="$scratch/init.log"
 mkdir -p "$init_stubs"
-cat > "$init_stubs/uname" <<'EOF'
-#!/usr/bin/env bash
-printf 'Darwin\n'
-EOF
-cat > "$init_stubs/brew" <<EOF
-#!/usr/bin/env bash
-printf 'brew %s\n' "\$*" >> "$init_log"
-EOF
-cat > "$init_stubs/composer" <<EOF
-#!/usr/bin/env bash
-printf 'composer %s\n' "\$*" >> "$init_log"
-EOF
-cat > "$init_stubs/valet" <<EOF
-#!/usr/bin/env bash
+write_stub "$init_stubs/uname" <<<"printf 'Darwin\n'"
+logging_stubs "$init_stubs" "$init_log" brew composer
+write_stub "$init_stubs/valet" <<EOF
 printf 'valet %s (pwd=%s)\n' "\$*" "\$PWD" >> "$init_log"
 EOF
-chmod +x "$init_stubs/uname" "$init_stubs/brew" "$init_stubs/composer" "$init_stubs/valet"
 
 # 15a. Non-interactive conflict refuses BEFORE calling brew or touching files; --dry-run --backup-conflicts previews cleanly.
 in_conf="$scratch/init-conf"
@@ -1658,10 +1486,7 @@ cat > "$in_conf/.nvm/nvm.sh" <<EOF
 nvm() { printf 'nvm %s\n' "\$*" >> "$init_log"; }
 EOF
 : > "$init_log"
-if HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init personal >/dev/null 2>&1; then
-  printf 'Expected non-interactive dot init to refuse conflicts without --backup-conflicts.\n' >&2
-  exit 1
-fi
+if HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init personal >/dev/null 2>&1; then fail 'Expected non-interactive dot init to refuse conflicts without --backup-conflicts.\n'; fi
 [[ ! -s "$init_log" ]]
 [[ "$(cat "$in_conf/.zshrc")" == "my-zshrc" && -L "$in_conf/.config/nvim" ]]
 
@@ -1688,10 +1513,7 @@ HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init personal --skip-git >/dev/n
 
 # 15b. Cross-profile refusal (personal already installed -> dot init client must fail BEFORE brew).
 : > "$init_log"
-if HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
-  printf 'Expected dot init client on personal home to fail.\n' >&2
-  exit 1
-fi
+if HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then fail 'Expected dot init client on personal home to fail.\n'; fi
 [[ ! -s "$init_log" ]]
 
 # 15c. Legacy symlink refusal (dangling .gitconfig -> repo/.gitconfig must fail BEFORE brew).
@@ -1699,10 +1521,7 @@ in_leg="$scratch/init-leg"
 mkdir -p "$in_leg"
 ln -s "$repo_dir/.gitconfig" "$in_leg/.gitconfig"
 : > "$init_log"
-if HOME="$in_leg" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
-  printf 'Expected dot init to refuse legacy .gitconfig symlink.\n' >&2
-  exit 1
-fi
+if HOME="$in_leg" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then fail 'Expected dot init to refuse legacy .gitconfig symlink.\n'; fi
 [[ ! -s "$init_log" && -L "$in_leg/.gitconfig" ]]
 
 # 15d. Real skill copies back up cleanly with --backup-conflicts while preserving extra files
@@ -1715,10 +1534,7 @@ printf 'keep-extra\n' > "$in_sk/.agents/skills/handoffs/note.txt"
 printf '# third party\n' > "$in_sk/.agents/skills/third-party/SKILL.md"
 ln -s "../../.agents/skills/handoffs" "$in_sk/.claude/skills/handoffs"
 ln -s "../../.agents/skills/third-party" "$in_sk/.claude/skills/third-party"
-if HOME="$in_sk" PATH="$init_stubs:$PATH" "$dot" init client --skip-packages --skip-git >/dev/null 2>&1; then
-  printf 'Expected non-interactive dot init without --backup-conflicts to refuse real skill copy.\n' >&2
-  exit 1
-fi
+if HOME="$in_sk" PATH="$init_stubs:$PATH" "$dot" init client --skip-packages --skip-git >/dev/null 2>&1; then fail 'Expected non-interactive dot init without --backup-conflicts to refuse real skill copy.\n'; fi
 [[ -d "$in_sk/.agents/skills/handoffs" && ! -L "$in_sk/.agents/skills/handoffs" ]]
 HOME="$in_sk" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null
 [[ -L "$in_sk/.agents/skills/handoffs" && -L "$in_sk/.claude/skills/handoffs" ]]
@@ -1738,10 +1554,7 @@ in_dir="$scratch/init-real-dir"
 mkdir -p "$in_dir/.config/herdr/config.toml" "$in_dir/.agents/skills/handoffs"
 printf 'keep\n' > "$in_dir/.config/herdr/config.toml/note.txt"
 printf '# copy\n' > "$in_dir/.agents/skills/handoffs/SKILL.md"
-if HOME="$in_dir" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then
-  printf 'Expected real directory at managed config-file path to refuse --backup-conflicts.\n' >&2
-  exit 1
-fi
+if HOME="$in_dir" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then fail 'Expected real directory at managed config-file path to refuse --backup-conflicts.\n'; fi
 [[ -f "$in_dir/.config/herdr/config.toml/note.txt" && -f "$in_dir/.agents/skills/handoffs/SKILL.md" && ! -d "$in_dir/.dotfiles-backups" ]]
 
 # Symlinked shared skill root or shared .config root refuses even with --backup-conflicts.
@@ -1750,30 +1563,21 @@ in_symroot_ext="$scratch/init-sym-skill-ext"
 mkdir -p "$in_symroot/.agents" "$in_symroot_ext/other"
 printf '# other\n' > "$in_symroot_ext/other/SKILL.md"
 ln -s "$in_symroot_ext" "$in_symroot/.agents/skills"
-if HOME="$in_symroot" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then
-  printf 'Expected symlinked .agents/skills root to refuse --backup-conflicts.\n' >&2
-  exit 1
-fi
+if HOME="$in_symroot" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then fail 'Expected symlinked .agents/skills root to refuse --backup-conflicts.\n'; fi
 [[ -L "$in_symroot/.agents/skills" && ! -d "$in_symroot/.dotfiles-backups" ]]
 
 in_symcfg="$scratch/init-sym-cfg-root"
 in_symcfg_ext="$scratch/init-sym-cfg-ext"
 mkdir -p "$in_symcfg" "$in_symcfg_ext"
 ln -s "$in_symcfg_ext" "$in_symcfg/.config"
-if HOME="$in_symcfg" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then
-  printf 'Expected symlinked .config root to refuse --backup-conflicts.\n' >&2
-  exit 1
-fi
+if HOME="$in_symcfg" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then fail 'Expected symlinked .config root to refuse --backup-conflicts.\n'; fi
 [[ -L "$in_symcfg/.config" && ! -d "$in_symcfg/.dotfiles-backups" ]]
 
 in_symbk="$scratch/init-symbk"
 mkdir -p "$in_symbk" "$scratch/symbk-dest"
 printf 'block\n' > "$in_symbk/.zshrc"
 ln -s "$scratch/symbk-dest" "$in_symbk/.dotfiles-backups"
-if HOME="$in_symbk" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
-  printf 'Expected symlinked .dotfiles-backups to fail.\n' >&2
-  exit 1
-fi
+if HOME="$in_symbk" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then fail 'Expected symlinked .dotfiles-backups to fail.\n'; fi
 [[ "$(cat "$in_symbk/.zshrc")" == "block" ]]
 
 # 15d-restow. dot restow --backup-conflicts: links-only repair for real skill copies + files,
@@ -1793,9 +1597,7 @@ set +e; "$dot" unstow client --backup-conflicts --target "$rs_t" >/dev/null 2>&1
 [[ "$unstow_bc_rc" -eq 2 ]]
 
 # Plain restow refuses and hints exact restow --backup-conflicts command.
-if rs_plain_out="$("$dot" restow client --target "$rs_t" 2>&1)"; then
-  printf 'Expected plain dot restow to refuse real skill copies.\n' >&2; exit 1
-fi
+if rs_plain_out="$("$dot" restow client --target "$rs_t" 2>&1)"; then fail 'Expected plain dot restow to refuse real skill copies.\n'; fi
 grep -qF 'dot/bin/dot restow client --backup-conflicts' <<< "$rs_plain_out"
 [[ ! -d "$rs_t/.dotfiles-backups" ]]
 
@@ -1835,9 +1637,7 @@ rs_ambig="$scratch/restow-ambig"
 mkdir -p "$rs_ambig/.agents/skills"
 ln -s "$repo_dir/skills/api" "$rs_ambig/.agents/skills/api"
 rs_ambig_dry="$("$dot" restow client --dry-run --target "$rs_ambig" 2>&1)"
-if grep -qF 'PRUNE: .agents/skills/api' <<< "$rs_ambig_dry"; then
-  printf 'Expected ambiguous non-client target not to prune live skills/api link.\n' >&2; exit 1
-fi
+if grep -qF 'PRUNE: .agents/skills/api' <<< "$rs_ambig_dry"; then fail 'Expected ambiguous non-client target not to prune live skills/api link.\n'; fi
 "$dot" restow client --target "$rs_ambig" >/dev/null
 [[ -L "$rs_ambig/.agents/skills/api" ]]
 
@@ -1846,9 +1646,7 @@ fi
 rs_hard="$scratch/restow-hard"
 mkdir -p "$rs_hard/.zshrc" "$rs_hard/.agents/skills/handoffs"
 printf '# copy\n' > "$rs_hard/.agents/skills/handoffs/SKILL.md"
-if "$dot" restow client --backup-conflicts --target "$rs_hard" >/dev/null 2>&1; then
-  printf 'Expected restow --backup-conflicts to refuse config-file dir at .zshrc.\n' >&2; exit 1
-fi
+if "$dot" restow client --backup-conflicts --target "$rs_hard" >/dev/null 2>&1; then fail 'Expected restow --backup-conflicts to refuse config-file dir at .zshrc.\n'; fi
 [[ -d "$rs_hard/.zshrc" && -f "$rs_hard/.agents/skills/handoffs/SKILL.md" && ! -d "$rs_hard/.dotfiles-backups" ]]
 
 rs_mvfail="$scratch/restow-mvfail"
@@ -1857,17 +1655,13 @@ mkdir -p "$rs_mvfail/.agents/skills/handoffs" "$rs_mvfail/.claude/skills/handoff
 printf '# a\n' > "$rs_mvfail/.agents/skills/handoffs/SKILL.md"
 printf '# b\n' > "$rs_mvfail/.claude/skills/handoffs/SKILL.md"
 real_mv="$(command -v mv)"
-cat > "$rs_mvfail_bin/mv" <<STUB
-#!/usr/bin/env bash
+write_stub "$rs_mvfail_bin/mv" <<STUB
 for a in "\$@"; do
   case "\$a" in */.claude/skills/handoffs) exit 1 ;; esac
 done
 exec "$real_mv" "\$@"
 STUB
-chmod +x "$rs_mvfail_bin/mv"
-if rs_mv_out="$(PATH="$rs_mvfail_bin:$PATH" "$dot" restow client --backup-conflicts --target "$rs_mvfail" 2>&1)"; then
-  printf 'Expected injected mv failure to abort restow --backup-conflicts.\n' >&2; exit 1
-fi
+if rs_mv_out="$(PATH="$rs_mvfail_bin:$PATH" "$dot" restow client --backup-conflicts --target "$rs_mvfail" 2>&1)"; then fail 'Expected injected mv failure to abort restow --backup-conflicts.\n'; fi
 grep -qF '1 completed backup(s) remain in' <<< "$rs_mv_out"
 [[ -f "$rs_mvfail/.claude/skills/handoffs/SKILL.md" ]]
 rs_mv_bk="$(find "$rs_mvfail/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
@@ -1935,9 +1729,7 @@ adv_leg_rs="$scratch/adv-leg-restow"
 mkdir -p "$adv_leg_rs"
 ln -s "$repo_dir/.gitconfig" "$adv_leg_rs/.gitconfig"
 printf 'keep-idea\n' > "$adv_leg_rs/.ideavimrc"
-if "$dot" restow client --backup-conflicts --target "$adv_leg_rs" >/dev/null 2>&1; then
-  printf 'Expected legacy .gitconfig to block restow --backup-conflicts.\n' >&2; exit 1
-fi
+if "$dot" restow client --backup-conflicts --target "$adv_leg_rs" >/dev/null 2>&1; then fail 'Expected legacy .gitconfig to block restow --backup-conflicts.\n'; fi
 [[ -f "$adv_leg_rs/.ideavimrc" && ! -d "$adv_leg_rs/.dotfiles-backups" ]] || exit 1
 
 adv_other_rs="$scratch/adv-other-restow"
@@ -1945,9 +1737,7 @@ mkdir -p "$adv_other_rs"
 rel_wez="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/full/.wezterm.lua" "$adv_other_rs")"
 ln -s "$rel_wez" "$adv_other_rs/.wezterm.lua"
 printf 'keep-idea\n' > "$adv_other_rs/.ideavimrc"
-if "$dot" restow client --backup-conflicts --target "$adv_other_rs" >/dev/null 2>&1; then
-  printf 'Expected full-profile .wezterm.lua to block restow client --backup-conflicts.\n' >&2; exit 1
-fi
+if "$dot" restow client --backup-conflicts --target "$adv_other_rs" >/dev/null 2>&1; then fail 'Expected full-profile .wezterm.lua to block restow client --backup-conflicts.\n'; fi
 [[ -f "$adv_other_rs/.ideavimrc" && ! -d "$adv_other_rs/.dotfiles-backups" ]] || exit 1
 
 # Single-run restow client and unstow client prune deselected live skill even when last client config link is removed.
@@ -1977,9 +1767,7 @@ ln -s "$adv_1run_repo/skills/api" "$adv_1run_home/.agents/skills/api"
 adv_fifo_rs="$scratch/adv-fifo-restow"
 mkdir -p "$adv_fifo_rs"
 mkfifo "$adv_fifo_rs/.ideavimrc"
-if "$dot" restow client --backup-conflicts --target "$adv_fifo_rs" >/dev/null 2>&1; then
-  printf 'Expected FIFO at .ideavimrc to be refused by restow --backup-conflicts.\n' >&2; exit 1
-fi
+if "$dot" restow client --backup-conflicts --target "$adv_fifo_rs" >/dev/null 2>&1; then fail 'Expected FIFO at .ideavimrc to be refused by restow --backup-conflicts.\n'; fi
 [[ -p "$adv_fifo_rs/.ideavimrc" && ! -d "$adv_fifo_rs/.dotfiles-backups" ]] || exit 1
 
 # Checkout inside ~/.config/checkout reruns cleanly with zero conflicts and zero backups.
@@ -1995,9 +1783,7 @@ adv_dotslash_home="$scratch/adv-dotslash-other"
 mkdir -p "$adv_dotslash_home/.dotfiles"
 cp -RP "$repo_dir/dot" "$repo_dir/home" "$repo_dir/skills" "$adv_dotslash_home/.dotfiles/"
 ln -s './.dotfiles/home/full/.zshrc' "$adv_dotslash_home/.zshrc"
-if "$adv_dotslash_home/.dotfiles/dot/bin/dot" restow client --backup-conflicts --target "$adv_dotslash_home" >/dev/null 2>&1; then
-  printf 'Expected ./-prefixed full-profile .zshrc to block restow client --backup-conflicts.\n' >&2; exit 1
-fi
+if "$adv_dotslash_home/.dotfiles/dot/bin/dot" restow client --backup-conflicts --target "$adv_dotslash_home" >/dev/null 2>&1; then fail 'Expected ./-prefixed full-profile .zshrc to block restow client --backup-conflicts.\n'; fi
 [[ "$(readlink "$adv_dotslash_home/.zshrc")" == './.dotfiles/home/full/.zshrc' && ! -d "$adv_dotslash_home/.dotfiles-backups" ]] || exit 1
 
 # Mode-0400 .config subdir (opendir ok, lstat EACCES) must mark profile scan incomplete and preserve live api skill.
@@ -2042,40 +1828,26 @@ in_part_stubs="$scratch/init-partial-stubs"
 in_part_home="$scratch/init-partial-home"
 mkdir -p "$in_part_stubs" "$in_part_home/.nvm"
 cp "$init_stubs/uname" "$in_part_stubs/uname"
-cat > "$in_part_stubs/brew" <<EOF
-#!/usr/bin/env bash
+write_stub "$in_part_stubs/brew" <<EOF
 printf 'brew-fail %s\n' "\$*" >> "$init_log"
 exit 1
 EOF
 cat > "$in_part_home/.nvm/nvm.sh" <<EOF
 nvm() { printf 'nvm-should-not-run %s\n' "\$*" >> "$init_log"; }
 EOF
-chmod +x "$in_part_stubs/brew"
 : > "$init_log"
-if HOME="$in_part_home" PATH="$in_part_stubs:$PATH" "$dot" init personal --skip-git >/dev/null 2>&1; then
-  printf 'Expected partial brew bundle failure to exit non-zero.\n' >&2
-  exit 1
-fi
+if HOME="$in_part_home" PATH="$in_part_stubs:$PATH" "$dot" init personal --skip-git >/dev/null 2>&1; then fail 'Expected partial brew bundle failure to exit non-zero.\n'; fi
 assert_linked_to "$in_part_home/.zshrc" "$repo_dir/home/full/.zshrc"
-if grep -qF 'nvm-should-not-run' "$init_log"; then
-  printf 'NVM must not run after partial brew bundle failure.\n' >&2
-  exit 1
-fi
+if grep -qF 'nvm-should-not-run' "$init_log"; then fail 'NVM must not run after partial brew bundle failure.\n'; fi
 
 # 15f. Missing stow refuses cleanly before moving any backups.
 in_nostow_bin="$scratch/init-nostow-bin"
 in_nostow_home="$scratch/init-nostow-home"
-mkdir -p "$in_nostow_bin" "$in_nostow_home"
+mkdir -p "$in_nostow_home"
 printf 'keep-zshrc\n' > "$in_nostow_home/.zshrc"
-for tool in bash env perl find awk grep rm mv mktemp mkdir cp chmod readlink dirname basename date; do
-  real_tool="$(command -v "$tool" 2>/dev/null || true)"
-  [[ -n "$real_tool" ]] && ln -s "$real_tool" "$in_nostow_bin/$tool"
-done
+make_tool_bin "$in_nostow_bin" bash env perl find awk grep rm mv mktemp mkdir cp chmod readlink dirname basename date
 cp "$init_stubs/uname" "$init_stubs/brew" "$in_nostow_bin/"
-if HOME="$in_nostow_home" PATH="$in_nostow_bin" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
-  printf 'Expected missing stow to fail dot init.\n' >&2
-  exit 1
-fi
+if HOME="$in_nostow_home" PATH="$in_nostow_bin" "$dot" init client --backup-conflicts >/dev/null 2>&1; then fail 'Expected missing stow to fail dot init.\n'; fi
 [[ ! -L "$in_nostow_home/.zshrc" && "$(cat "$in_nostow_home/.zshrc")" == "keep-zshrc" ]]
 [[ ! -d "$in_nostow_home/.dotfiles-backups" ]]
 
@@ -2189,10 +1961,7 @@ if command -v zsh >/dev/null 2>&1; then
   zsh -n "$repo_dir/home/full/.zshrc" "$repo_dir/home/omarchy/.config/zsh/config.linux"
   grep -qF '.dotfiles/dot/bin' "$repo_dir/home/full/.zshrc"
   grep -qF '.dotfiles/dot/bin' "$repo_dir/home/omarchy/.config/zsh/config.linux"
-  if grep -qF '.dotfiles/dot/bin' "$repo_dir/home/client/.zshrc"; then
-    printf 'client .zshrc should not add ~/.dotfiles/dot/bin to PATH.\n' >&2
-    exit 1
-  fi
+  if grep -qF '.dotfiles/dot/bin' "$repo_dir/home/client/.zshrc"; then fail 'client .zshrc should not add ~/.dotfiles/dot/bin to PATH.\n'; fi
   if [[ -r /etc/os-release ]] && (ID=""; source /etc/os-release && [[ "${ID:-}" == "omarchy" ]]); then
     "$dot" stow omarchy --target "$zsh_path_home"
     resolved_dot="$(HOME="$zsh_path_home" PATH="$zsh_gv:$PATH" zsh -i -c 'command -v dot' 2>/dev/null | tail -n 1)"
@@ -2211,24 +1980,9 @@ up_stubs="$scratch/up-stubs"
 up_log="$scratch/up.log"
 mkdir -p "$up_stubs" "$up_home/.config/git"
 
-cat > "$up_stubs/uname" <<'EOF'
-#!/usr/bin/env bash
-printf 'Darwin\n'
-EOF
-cat > "$up_stubs/brew" <<EOF
-#!/usr/bin/env bash
-printf 'brew %s\n' "\$*" >> "$up_log"
-EOF
-chmod +x "$up_stubs/uname" "$up_stubs/brew"
-for tool in stow git zsh nvim; do
-  real_tool="$(command -v "$tool" 2>/dev/null || true)"
-  if [[ -n "$real_tool" ]]; then
-    ln -s "$real_tool" "$up_stubs/$tool"
-  else
-    printf '#!/bin/sh\nexit 0\n' > "$up_stubs/$tool"
-    chmod +x "$up_stubs/$tool"
-  fi
-done
+write_stub "$up_stubs/uname" <<<"printf 'Darwin\n'"
+logging_stubs "$up_stubs" "$up_log" brew
+make_tool_bin --stub-missing "$up_stubs" stow git zsh nvim
 
 git init --bare -q "$up_bare"
 git clone -q "$up_bare" "$up_work"
@@ -2271,14 +2025,8 @@ assert_linked_to "$up_home/.config/app/old.conf" "$up_work/home/common/.config/a
 # 16a. Dirty checkout refusal on BOTH live and --dry-run (even for untracked file under home/); --skip-pull overrides cleanly.
 printf 'stray\n' > "$up_work/home/common/untracked.txt"
 : > "$up_log"
-if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update >/dev/null 2>&1; then
-  printf 'Expected dot update to refuse dirty checkout.\n' >&2
-  exit 1
-fi
-if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --dry-run >/dev/null 2>&1; then
-  printf 'Expected dot update --dry-run to refuse dirty checkout.\n' >&2
-  exit 1
-fi
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update >/dev/null 2>&1; then fail 'Expected dot update to refuse dirty checkout.\n'; fi
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --dry-run >/dev/null 2>&1; then fail 'Expected dot update --dry-run to refuse dirty checkout.\n'; fi
 [[ ! -s "$up_log" ]]
 dry_skip="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --dry-run)"
 grep -qF 'Skipping git pull (--skip-pull)' <<< "$dry_skip"
@@ -2315,10 +2063,7 @@ git -C "$up_push" push -q origin "$up_branch"
 expected_new_head="$(git -C "$up_push" rev-parse HEAD)"
 
 : > "$up_log"
-if up_conf_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update 2>&1)"; then
-  printf 'Expected upstream-introduced conflict to fail dot update.\n' >&2
-  exit 1
-fi
+if up_conf_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update 2>&1)"; then fail 'Expected upstream-introduced conflict to fail dot update.\n'; fi
 [[ "$(git -C "$up_work" rev-parse HEAD)" == "$expected_new_head" ]]
 [[ ! -L "$up_home/.config/incoming/config.toml" && "$(cat "$up_home/.config/incoming/config.toml")" == "local-user-bytes" ]]
 [[ ! -s "$up_log" ]]
@@ -2345,28 +2090,18 @@ git -C "$up_push" add remote.txt
 git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'remote diverge'
 git -C "$up_push" push -q origin "$up_branch"
 : > "$up_log"
-if div_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update 2>&1)"; then
-  printf 'Expected diverged branch to fail dot update.\n' >&2
-  exit 1
-fi
+if div_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update 2>&1)"; then fail 'Expected diverged branch to fail dot update.\n'; fi
 [[ "$(git -C "$up_work" rev-parse HEAD)" == "$div_local_head" ]]
 [[ ! -s "$up_log" ]]
 grep -qF -- '--skip-pull' <<< "$div_out"
 
 # 16f. Dry-run with missing stow: passes as pending when packages planned, fails when --skip-packages.
 up_nostow="$scratch/up-nostow"
-mkdir -p "$up_nostow"
-for tool in bash env git perl find awk grep rm mv mktemp readlink dirname basename; do
-  real_tool="$(command -v "$tool" 2>/dev/null || true)"
-  [[ -n "$real_tool" ]] && ln -s "$real_tool" "$up_nostow/$tool"
-done
+make_tool_bin "$up_nostow" bash env git perl find awk grep rm mv mktemp readlink dirname basename
 cp "$up_stubs/uname" "$up_stubs/brew" "$up_nostow/"
 ns_plan="$(HOME="$up_home" PATH="$up_nostow" "$up_work/dot/bin/dot" update --skip-pull --dry-run)"
 grep -qF 'pending package step' <<< "$ns_plan"
-if HOME="$up_home" PATH="$up_nostow" "$up_work/dot/bin/dot" update --skip-pull --skip-packages --dry-run >/dev/null 2>&1; then
-  printf 'Expected dot update --dry-run --skip-packages with missing stow to fail.\n' >&2
-  exit 1
-fi
+if HOME="$up_home" PATH="$up_nostow" "$up_work/dot/bin/dot" update --skip-pull --skip-packages --dry-run >/dev/null 2>&1; then fail 'Expected dot update --dry-run --skip-packages with missing stow to fail.\n'; fi
 
 # 16g. Upstream commit starting to track an ignored local file (including newline-named) must NOT overwrite it.
 git -C "$up_work" reset --hard -q "$expected_new_head"
@@ -2384,10 +2119,7 @@ git -C "$up_push" add -f cache.local
 git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'track cache.local upstream'
 git -C "$up_push" push -q origin "$up_branch"
 ign_head_before="$(git -C "$up_work" rev-parse HEAD)"
-if ign_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages 2>&1)"; then
-  printf 'Expected dot update to refuse overwriting ignored local cache.local.\n' >&2
-  exit 1
-fi
+if ign_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages 2>&1)"; then fail 'Expected dot update to refuse overwriting ignored local cache.local.\n'; fi
 grep -qF 'would overwrite ignored local file' <<< "$ign_out"
 [[ "$(cat "$up_work/cache.local")" == "precious-local-cache" ]]
 [[ "$(git -C "$up_work" rev-parse HEAD)" == "$ign_head_before" ]]
@@ -2403,14 +2135,8 @@ git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'track
 git -C "$up_push" push -q origin "$up_branch"
 git -C "$up_work" fetch -q origin
 nl_head_before="$(git -C "$up_work" rev-parse HEAD)"
-if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages --dry-run >/dev/null 2>&1; then
-  printf 'Expected dot update --dry-run to refuse overwriting newline-named ignored file.\n' >&2
-  exit 1
-fi
-if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages >/dev/null 2>&1; then
-  printf 'Expected dot update to refuse overwriting newline-named ignored file.\n' >&2
-  exit 1
-fi
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages --dry-run >/dev/null 2>&1; then fail 'Expected dot update --dry-run to refuse overwriting newline-named ignored file.\n'; fi
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages >/dev/null 2>&1; then fail 'Expected dot update to refuse overwriting newline-named ignored file.\n'; fi
 [[ "$(cat "$up_work/"$'\n')" == "precious-nl" ]]
 [[ "$(git -C "$up_work" rev-parse HEAD)" == "$nl_head_before" ]]
 rm -f -- "$up_work/"$'\n'
@@ -2429,10 +2155,7 @@ git -C "$up_push" push -q origin feat-del
 git -C "$up_work" fetch -q origin
 git -C "$up_push" push -q origin :feat-del
 del_head_before="$(git -C "$up_work" rev-parse HEAD)"
-if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages >/dev/null 2>&1; then
-  printf 'Expected dot update to fail when upstream branch was deleted on remote.\n' >&2
-  exit 1
-fi
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages >/dev/null 2>&1; then fail 'Expected dot update to fail when upstream branch was deleted on remote.\n'; fi
 [[ "$(git -C "$up_work" rev-parse HEAD)" == "$del_head_before" ]]
 [[ ! -L "$up_home/feat-del.txt" ]]
 git -C "$up_work" checkout -q "$up_branch"
@@ -2445,10 +2168,7 @@ mkdir -p "$up_dangling/home/common" "$up_dangling/home/client" "$up_dangling/ski
 copy_dot_runtime "$repo_dir" "$up_dangling"
 printf 'dangling-client\n' > "$up_dangling/home/client/.zshrc"
 ln -s "$scratch/no-such-git-meta" "$up_dangling/.git"
-if HOME="$up_dangling_home" PATH="$up_stubs:$PATH" "$up_dangling/dot/bin/dot" update client --skip-packages >/dev/null 2>&1; then
-  printf 'Expected dangling .git symlink to fail dot update before restow.\n' >&2
-  exit 1
-fi
+if HOME="$up_dangling_home" PATH="$up_stubs:$PATH" "$up_dangling/dot/bin/dot" update client --skip-packages >/dev/null 2>&1; then fail 'Expected dangling .git symlink to fail dot update before restow.\n'; fi
 [[ ! -e "$up_dangling_home/.zshrc" && ! -L "$up_dangling_home/.zshrc" ]]
 
 # 16g-ahead. Local commit ahead of upstream is already up to date (not falsely diverged).
@@ -2463,18 +2183,12 @@ grep -qF 'Checkout already up to date' <<< "$ahead_out"
 printf 'dirty-while-malformed\n' > "$up_work/home/common/dirty.txt"
 printf '[user\n\tbroken\n' > "$up_home/.gitconfig"
 : > "$up_log"
-if mal_up_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages 2>&1)"; then
-  printf 'Expected malformed $HOME/.gitconfig + dirty checkout to fail dot update before restow.\n' >&2
-  exit 1
-fi
+if mal_up_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages 2>&1)"; then fail 'Expected malformed $HOME/.gitconfig + dirty checkout to fail dot update before restow.\n'; fi
 [[ ! -e "$up_home/dirty.txt" && ! -L "$up_home/dirty.txt" ]]
 rm -f "$up_work/home/common/dirty.txt"
 
 # 16i. Post-update dot doctor failure propagates non-zero exit code.
-if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --skip-packages >/dev/null 2>&1; then
-  printf 'Expected failing post-update dot doctor to fail dot update.\n' >&2
-  exit 1
-fi
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --skip-packages >/dev/null 2>&1; then fail 'Expected failing post-update dot doctor to fail dot update.\n'; fi
 printf 'Passed dot update checks\n'
 
 # 17. terminal-output.sh: TTY colors, NO_COLOR (even NO_COLOR=0), per-FD stderr check, literal backslashes.
@@ -2485,9 +2199,7 @@ printf 'Passed dot update checks\n'
   # Non-TTY stdout/stderr emit plain ASCII labels with zero ANSI escapes and literal backslashes.
   plain_out="$(print_ok 'path\nliteral')"
   [[ "$plain_out" == '[ok]   path\nliteral' ]]
-  if printf '%s' "$plain_out" | grep -q $'\033'; then
-    printf 'Expected no ANSI escapes on non-TTY stdout.\n' >&2; exit 1
-  fi
+  if printf '%s' "$plain_out" | grep -q $'\033'; then fail 'Expected no ANSI escapes on non-TTY stdout.\n'; fi
   plain_err="$(print_err 'err\tliteral' 2>&1 >/dev/null)"
   [[ "$plain_err" == 'err\tliteral' ]]
 
@@ -2500,9 +2212,7 @@ printf 'Passed dot update checks\n'
 
     # NO_COLOR=0 (any non-empty value) disables all ANSI escapes even on a TTY.
     nc_out="$(python3 "$pty_driver" --env "NO_COLOR=0" -- bash -c 'source "$1"; print_header "hdr"; print_ok "okmsg"; print_err "errmsg"' _ "$repo_dir/dot/lib/terminal-output.sh")"
-    if printf '%s' "$nc_out" | grep -q $'\033'; then
-      printf 'Expected NO_COLOR=0 to disable ANSI escapes on a TTY.\n' >&2; exit 1
-    fi
+    if printf '%s' "$nc_out" | grep -q $'\033'; then fail 'Expected NO_COLOR=0 to disable ANSI escapes on a TTY.\n'; fi
     grep -qF '[ok]   okmsg' <<< "$nc_out"
 
     # Redirecting stdout to /dev/null on a PTY still colors stderr; redirecting stderr strips ANSI.
@@ -2521,9 +2231,7 @@ doc_cwd="$scratch/doc-cwd-guard"
 doc_t="$scratch/doc-tmpfail-target"
 mkdir -p "$doc_cwd" "$doc_t"
 printf 'keep-cwd\n' > "$doc_cwd/keep.txt"
-if ( cd "$doc_cwd" && TMPDIR="$scratch/nonexistent-tmpdir" "$dot" doctor personal --target "$doc_t" >/dev/null 2>&1 ); then
-  printf 'Expected dot doctor to fail with nonexistent TMPDIR.\n' >&2; exit 1
-fi
+if ( cd "$doc_cwd" && TMPDIR="$scratch/nonexistent-tmpdir" "$dot" doctor personal --target "$doc_t" >/dev/null 2>&1 ); then fail 'Expected dot doctor to fail with nonexistent TMPDIR.\n'; fi
 [[ -f "$doc_cwd/keep.txt" && "$(cat "$doc_cwd/keep.txt")" == "keep-cwd" ]]
 
 # 18b. Failing mktemp must abort dot init --backup-conflicts and dot migrate --apply before moving files.
@@ -2541,17 +2249,13 @@ chmod +x "$fail_mktemp_bin/mktemp"
 bk_fail_home="$scratch/bk-fail-home"
 mkdir -p "$bk_fail_home"
 printf 'preserve-me\n' > "$bk_fail_home/.zshrc"
-if HOME="$bk_fail_home" PATH="$fail_mktemp_bin:$PATH" "$dot" init omarchy --backup-conflicts --skip-packages --skip-git --target "$bk_fail_home" >/dev/null 2>&1; then
-  printf 'Expected dot init --backup-conflicts to fail when backup mktemp fails.\n' >&2; exit 1
-fi
+if HOME="$bk_fail_home" PATH="$fail_mktemp_bin:$PATH" "$dot" init omarchy --backup-conflicts --skip-packages --skip-git --target "$bk_fail_home" >/dev/null 2>&1; then fail 'Expected dot init --backup-conflicts to fail when backup mktemp fails.\n'; fi
 [[ -f "$bk_fail_home/.zshrc" && "$(cat "$bk_fail_home/.zshrc")" == "preserve-me" ]]
 
 mig_bk_home="$scratch/mig-bk-fail-home"
 mkdir -p "$mig_bk_home"
 ln -s "$repo_dir/.zshrc" "$mig_bk_home/.zshrc"
-if PATH="$fail_mktemp_bin:$PATH" "$dot" migrate --apply --target "$mig_bk_home" >/dev/null 2>&1; then
-  printf 'Expected dot migrate --apply to fail when backup mktemp fails.\n' >&2; exit 1
-fi
+if PATH="$fail_mktemp_bin:$PATH" "$dot" migrate --apply --target "$mig_bk_home" >/dev/null 2>&1; then fail 'Expected dot migrate --apply to fail when backup mktemp fails.\n'; fi
 [[ -L "$mig_bk_home/.zshrc" ]]
 
 # 18c. Failing the first skill link must fail dot stow with the exact exit code (even if later skills succeed).
@@ -2619,15 +2323,11 @@ done
 exec /usr/bin/perl "$@"
 EOF
 chmod +x "$fail_perl_bin/perl"
-if PATH="$fail_perl_bin:$PATH" "$dot" migrate --target "$doc_t" --from /nonexistent/old/repo >/dev/null 2>&1; then
-  printf 'Expected failing normalize inspect call to fail dot migrate.\n' >&2; exit 1
-fi
+if PATH="$fail_perl_bin:$PATH" "$dot" migrate --target "$doc_t" --from /nonexistent/old/repo >/dev/null 2>&1; then fail 'Expected failing normalize inspect call to fail dot migrate.\n'; fi
 doc_repo_gc="$scratch/doc-repo-gc"
 mkdir -p "$doc_repo_gc"
 ln -s "$repo_dir/home/common/.config/dotfiles/git.inc" "$doc_repo_gc/.gitconfig"
-if PATH="$fail_perl_bin:$PATH" "$dot" doctor personal --target "$doc_repo_gc" >/dev/null 2>&1; then
-  printf 'Expected failing repo-link inspect call to fail dot doctor.\n' >&2; exit 1
-fi
+if PATH="$fail_perl_bin:$PATH" "$dot" doctor personal --target "$doc_repo_gc" >/dev/null 2>&1; then fail 'Expected failing repo-link inspect call to fail dot doctor.\n'; fi
 
 mig_nl_t="$scratch/mig-nl-parent"
 nl_parent=$'ends\n'
@@ -2696,14 +2396,10 @@ printf 'Passed Phase 4 adversarial regression checks\n'
   ov_self="$("$dot" help help)"
   ov_flag="$("$dot" help --help)"
   [[ "$ov_long" == "$ov_short" && "$ov_long" == "$ov_cmd" && "$ov_long" == "$ov_self" && "$ov_long" == "$ov_flag" ]]
-  if grep -q $'\033' <<< "$ov_long"; then
-    printf 'Expected piped dot --help to contain no ANSI escapes.\n' >&2; exit 1
-  fi
+  if grep -q $'\033' <<< "$ov_long"; then fail 'Expected piped dot --help to contain no ANSI escapes.\n'; fi
   ov_lines="$(printf '%s\n' "$ov_long" | wc -l)"
   [[ "$ov_lines" -le 45 ]]
-  if grep -qF 'dot migrate && dot migrate --apply' <<< "$ov_long"; then
-    printf 'Overview must not recommend chaining dot migrate && dot migrate --apply.\n' >&2; exit 1
-  fi
+  if grep -qF 'dot migrate && dot migrate --apply' <<< "$ov_long"; then fail 'Overview must not recommend chaining dot migrate && dot migrate --apply.\n'; fi
   for tok in init update doctor stow restow unstow migrate export help personal omarchy client --target=DIR --dry-run NO_COLOR TMPDIR INSTALL_VALET; do
     grep -qF -- "$tok" <<< "$ov_long"
   done
@@ -2729,12 +2425,8 @@ printf 'Passed Phase 4 adversarial regression checks\n'
   [[ "$stow_h" != "$restow_h" && "$restow_h" != "$unstow_h" ]]
   grep -qF 'without invoking GNU Stow' <<< "$unstow_h"
   grep -qF -- '--backup-conflicts' <<< "$restow_h"
-  if grep -qF -- '--backup-conflicts' <<< "$stow_h" || grep -qF -- '--backup-conflicts' <<< "$unstow_h"; then
-    printf 'Expected only restow --help (not stow/unstow) to document --backup-conflicts.\n' >&2; exit 1
-  fi
-  if grep -qF 'Links canonical skills' <<< "$unstow_h"; then
-    printf 'Expected unstow --help not to claim skill linking.\n' >&2; exit 1
-  fi
+  if grep -qF -- '--backup-conflicts' <<< "$stow_h" || grep -qF -- '--backup-conflicts' <<< "$unstow_h"; then fail 'Expected only restow --help (not stow/unstow) to document --backup-conflicts.\n'; fi
+  if grep -qF 'Links canonical skills' <<< "$unstow_h"; then fail 'Expected unstow --help not to claim skill linking.\n'; fi
   grep -qF -- '--skip-pull' <<< "$("$dot" update --help)"
   grep -qF 'skipped on client' <<< "$("$dot" doctor --help)"
   grep -qF 'README.md' <<< "$("$dot" export --help)"
@@ -2760,43 +2452,34 @@ printf 'Passed Phase 4 adversarial regression checks\n'
   # Explicit || exit 1 ensures Bash 3.2 fails immediately on wrong exit codes inside a subshell.
   help_out="$scratch/help-err.out"
   help_err="$scratch/help-err.err"
+  usage_error() {
+    set +e; "$dot" "$@" >"$help_out" 2>"$help_err"; rc=$?; set -e
+    [[ $rc -eq 2 ]] || exit 1
+    [[ ! -s "$help_out" ]] || exit 1
+  }
 
-  set +e; "$dot" >"$help_out" 2>"$help_err"; rc=$?; set -e
-  [[ $rc -eq 2 ]] || exit 1
-  [[ ! -s "$help_out" ]] || exit 1
+  usage_error
   grep -qF "Run 'dot --help'" "$help_err"
 
-  set +e; "$dot" help bogus >"$help_out" 2>"$help_err"; rc=$?; set -e
-  [[ $rc -eq 2 ]] || exit 1
-  [[ ! -s "$help_out" ]] || exit 1
+  usage_error help bogus
   grep -qF 'Unknown command: bogus' "$help_err"
   grep -qF "Run 'dot --help'" "$help_err"
 
-  set +e; "$dot" --help bogus >"$help_out" 2>"$help_err"; rc=$?; set -e
-  [[ $rc -eq 2 ]] || exit 1
-  [[ ! -s "$help_out" ]] || exit 1
+  usage_error --help bogus
   grep -qF 'Unknown command: bogus' "$help_err"
 
-  set +e; "$dot" help init extra >"$help_out" 2>"$help_err"; rc=$?; set -e
-  [[ $rc -eq 2 ]] || exit 1
-  [[ ! -s "$help_out" ]] || exit 1
+  usage_error help init extra
   grep -qF 'Unexpected argument: extra' "$help_err"
   grep -qF "Run 'dot init --help'" "$help_err"
 
-  set +e; "$dot" help help extra >"$help_out" 2>"$help_err"; rc=$?; set -e
-  [[ $rc -eq 2 ]] || exit 1
-  [[ ! -s "$help_out" ]] || exit 1
+  usage_error help help extra
   grep -qF 'Unexpected argument: extra' "$help_err"
 
-  set +e; "$dot" restow >"$help_out" 2>"$help_err"; rc=$?; set -e
-  [[ $rc -eq 2 ]] || exit 1
-  [[ ! -s "$help_out" ]] || exit 1
+  usage_error restow
   grep -qF 'Usage: dot restow' "$help_err"
   grep -qF "Run 'dot restow --help'" "$help_err"
 
-  set +e; "$dot" export a b >"$help_out" 2>"$help_err"; rc=$?; set -e
-  [[ $rc -eq 2 ]] || exit 1
-  [[ ! -s "$help_out" ]] || exit 1
+  usage_error export a b
   grep -qF 'Usage: dot export DIR' "$help_err"
   grep -qF "Run 'dot export --help'" "$help_err"
 
@@ -2808,9 +2491,7 @@ printf 'Passed Phase 4 adversarial regression checks\n'
 
     for nc_val in 0 1; do
       nc_ov="$(python3 "$pty_driver" --env "NO_COLOR=$nc_val" -- "$dot" --help)"
-      if grep -q $'\033' <<< "$nc_ov"; then
-        printf 'Expected NO_COLOR=%s to disable ANSI escapes in dot --help on a TTY.\n' "$nc_val" >&2; exit 1
-      fi
+      if grep -q $'\033' <<< "$nc_ov"; then fail 'Expected NO_COLOR=%s to disable ANSI escapes in dot --help on a TTY.\n' "$nc_val"; fi
       grep -qF 'LIFECYCLE COMMANDS' <<< "$nc_ov"
     done
   fi

@@ -1,40 +1,25 @@
 #!/usr/bin/env python3
 """Minimal PTY driver for interactive dot CLI tests.
 
-Usage: pty.py [--eof-after TRIGGER] [--expect-rc N] [--env K=V ...]
-              [--reply TRIGGER=RESPONSE ...] -- CMD [ARGS...]
+Usage: pty_driver.py [--eof-after TRIGGER] [--expect-rc N] [--env K=V ...]
+                     [--reply TRIGGER=RESPONSE ...] -- CMD [ARGS...]
 """
-import os, pty, select, subprocess, sys, time
+import argparse, os, pty, select, subprocess, sys, time
 
-env = dict(os.environ)
-replies = []
-eof_after = None
-expect_rc = 0
-args = sys.argv[1:]
-i = 0
-while i < len(args):
-    a = args[i]
-    if a == '--':
-        cmd = args[i + 1:]
-        break
-    elif a == '--env':
-        k, v = args[i + 1].split('=', 1)
-        env[k] = v
-        i += 2
-    elif a == '--reply':
-        trig, resp = args[i + 1].split('=', 1)
-        replies.append((trig.encode(), resp.encode()))
-        i += 2
-    elif a == '--eof-after':
-        eof_after = args[i + 1].encode()
-        i += 2
-    elif a == '--expect-rc':
-        expect_rc = int(args[i + 1])
-        i += 2
-    else:
-        raise SystemExit(f'Unknown arg: {a}')
-else:
+if '--' not in sys.argv:
     raise SystemExit('Missing -- CMD')
+split = sys.argv.index('--')
+cmd = sys.argv[split + 1:]
+parser = argparse.ArgumentParser()
+parser.add_argument('--env', action='append', default=[])
+parser.add_argument('--reply', action='append', default=[])
+parser.add_argument('--eof-after')
+parser.add_argument('--expect-rc', type=int, default=0)
+opts = parser.parse_args(sys.argv[1:split])
+env = dict(os.environ, **dict(kv.split('=', 1) for kv in opts.env))
+replies = [tuple(part.encode() for part in r.split('=', 1)) for r in opts.reply]
+eof_after = opts.eof_after.encode() if opts.eof_after is not None else None
+expect_rc = opts.expect_rc
 
 master, slave = pty.openpty()
 proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
