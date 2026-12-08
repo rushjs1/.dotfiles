@@ -83,45 +83,59 @@ def design(case, base, fc):
             "reducedMotion",
             "finalRoute",
             "settledOnLoad",
+            "visual",
         },
         "Unknown case setting",
     )
-    path = (base / case["snapshot"]).resolve()
+    path = (base / Path(case["snapshot"]).expanduser()).resolve()
     require(
         path.is_file(),
         f"Capture the Figma snapshot for {case['name']} or correct its manifest path: {path}",
     )
     raw = path.read_bytes()
     snap = fc.validate_snapshot(json.loads(raw))
-    pin = case["design"]
     digest = hashlib.sha256(raw).hexdigest()
-    require(
-        isinstance(pin, dict)
-        and set(pin) <= {"fileKey", "frameId", "version", "snapshotSha256"},
-        "Invalid design pin",
-    )
-    require(
-        all(pin.get(k) == snap["map"][k] for k in ("fileKey", "frameId")),
-        "Design pin and snapshot identify different Figma frames",
-    )
-    require(
-        pin.get("version") or pin.get("snapshotSha256"),
-        "Pin the design version or snapshot SHA-256",
-    )
-    if "version" in pin:
+    if "design" in case:
+        pin = case["design"]
         require(
-            pin["version"] and pin["version"] == snap["version"],
-            "Design version differs from the requested pin",
+            isinstance(pin, dict)
+            and set(pin) <= {"fileKey", "frameId", "version", "snapshotSha256"},
+            "Invalid design pin",
         )
-    if "snapshotSha256" in pin:
         require(
-            pin["snapshotSha256"] == digest,
-            "Snapshot bytes differ from the requested pin",
+            all(pin.get(k) == snap["map"][k] for k in ("fileKey", "frameId")),
+            "Design pin and snapshot identify different Figma frames",
         )
+        require(
+            pin.get("version") or pin.get("snapshotSha256"),
+            "Pin the design version or snapshot SHA-256",
+        )
+        if "version" in pin:
+            require(
+                pin["version"] and pin["version"] == snap["version"],
+                "Design version differs from the requested pin",
+            )
+        if "snapshotSha256" in pin:
+            require(
+                pin["snapshotSha256"] == digest,
+                "Snapshot bytes differ from the requested pin",
+            )
+    visual = case.get("visual", True)
+    require(
+        visual is True or visual is False,
+        'Set "visual": false to compare properties only, or omit it',
+    )
+    if not visual:
+        require(
+            "regions" not in case and "visualAllowance" not in case,
+            'A "visual": false case compares no image. Remove its regions and visualAllowance.',
+        )
+        # The engine compares the frame image only when the snapshot names a reference.
+        return path, dict(snap, referenceSha256=None), digest
     sha = snap.get("referenceSha256")
     require(
         sha and fc.reference_ok(path.parent, sha),
-        "A verified reference PNG is required. Recapture this frame with figma-frame-check.",
+        'A verified reference PNG is required. Recapture this frame with figma-frame-check, or set "visual": false to compare properties only.',
     )
     return path, snap, digest
 
@@ -210,6 +224,7 @@ def check_state(
         capture=snap.get("observedAt") or snap["capturedAt"],
         snapshotSha256=digest,
         referenceSha256=snap["referenceSha256"],
+        visual=case.get("visual", True),
         designSource=snap["source"],
         viewport=m["viewport"],
         expectedFacts=sum(len(t["fields"]) for t in m["targets"]),
@@ -408,7 +423,7 @@ def check_state(
             if file.name != "report.json":
                 file.replace(location / file.name)
         shutil.rmtree(directory)
-        if (location / "actual.png").exists():
+        if item["visual"] and (location / "actual.png").exists():
             require(
                 hashlib.sha256((location / "reference.png").read_bytes()).hexdigest()
                 == snap["referenceSha256"],
@@ -431,7 +446,7 @@ def check_state(
             "Frame engine omitted detailed differences",
         )
         require(
-            evidence.get("visual") is not None,
+            not item["visual"] or evidence.get("visual") is not None,
             "The target frame could not be captured and compared",
         )
         if evidence["status"] == "match":
@@ -669,15 +684,32 @@ def run(args):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--repo", type=Path, required=True)
+    p.add_argument(
+        "--repo",
+        type=Path,
+        required=True,
+        help="checkout or worktree to audit, including its uncommitted edits",
+    )
     p.add_argument(
         "--ref", help="audit this committed branch, tag or SHA in an isolated worktree"
     )
-    p.add_argument("--manifest", type=Path, required=True)
+    p.add_argument("--manifest", type=Path, required=True, help="audit manifest JSON")
     p.add_argument(
-        "--out", type=Path, default=Path(tempfile.gettempdir()) / "figma-repo-audits"
+        "--out",
+        type=Path,
+        default=Path(tempfile.gettempdir()) / "figma-repo-audits",
+        help="each run writes a new audit-* report directory here (default: %(default)s)",
     )
     p.add_argument("--engine", type=Path, help="figma-frame-check directory or script")
-    p.add_argument("--chromium", default=shutil.which("chromium"))
-    p.add_argument("--timeout", type=float, default=15)
+    p.add_argument(
+        "--chromium",
+        default=shutil.which("chromium"),
+        help="Chromium executable (default: chromium on PATH, else Playwright's)",
+    )
+    p.add_argument(
+        "--timeout",
+        type=float,
+        default=15,
+        help="seconds each browser step may take (default 15)",
+    )
     sys.exit(run(p.parse_args()))

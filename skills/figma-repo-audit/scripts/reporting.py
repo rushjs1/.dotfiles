@@ -29,11 +29,16 @@ def summary(r):
     issues = sum(c.get("result", {}).get("differenceCount", 0) for c in states)
     facts = sum(c.get("result", {}).get("checkedFacts", 0) for c in states)
     states_label = "state" if completed == 1 else "states"
+    unseen = [c["name"] for c in states if c.get("visual") is False]
+    note = " Frame image not compared: " + ", ".join(unseen) + "." if unseen else ""
     if r["verdict"] == "PASS":
         different = sum(c.get("exact", {}).get("pixels", 0) for c in states)
+        if not different and not unseen:
+            return f"All {facts} properties and every frame pixel matched across {completed} declared {states_label}."
+        text = f"All {facts} properties matched across {completed} declared {states_label}."
         if different:
-            return f"All {facts} properties matched across {completed} {states_label}. The images had {different:,} exact-pixel differences within the documented allowances."
-        return f"All {facts} properties and every frame pixel matched across {completed} declared {states_label}."
+            text += f" The images had {different:,} exact-pixel differences within the documented allowances."
+        return text + note
     parts = []
     highlights = []
     for c in states:
@@ -53,7 +58,9 @@ def summary(r):
             )
     if issues:
         parts.append(
-            f"{issues} measured differences. " + ". ".join(highlights[:2]) + "."
+            f"{issues} measured {plural(issues, 'difference')}. "
+            + ". ".join(highlights[:2])
+            + "."
         )
     if r["errors"] or completed < len(states):
         first = (r["errors"] + [c["error"] for c in states if c.get("error")])[0]
@@ -62,7 +69,7 @@ def summary(r):
             + first.rstrip(".")
             + "."
         )
-    return " ".join(parts)
+    return " ".join(parts) + note
 
 
 def plural(n, word):
@@ -155,7 +162,19 @@ def label(c):
         return "Incomplete"
     if c["result"]["status"] != "match":
         return "Differences"
+    if not c["visual"]:
+        return "Properties match, image not compared"
     return "Within allowance" if c.get("exact", {}).get("pixels", 0) else "Exact match"
+
+
+def pixels_changed(c):
+    exact = c.get("exact", {})
+    if c.get("visual") is False:
+        return "not compared"
+    if "sizeMismatch" in exact:
+        sizes = ("×".join(map(str, dims)) for dims in exact["sizeMismatch"])
+        return "Size mismatch " + " vs ".join(sizes)
+    return exact.get("pixels", "unavailable")
 
 
 def table(columns, rows, anchors=None):
@@ -287,16 +306,7 @@ def write_reports(folder, r):
             c["name"],
             label(c),
             facts(c),
-            (
-                (
-                    "Size mismatch "
-                    + " vs ".join(
-                        "×".join(map(str, dims)) for dims in c["exact"]["sizeMismatch"]
-                    )
-                )
-                if "sizeMismatch" in c.get("exact", {})
-                else c.get("exact", {}).get("pixels", "unavailable")
-            ),
+            pixels_changed(c),
             c.get("elapsedMs", "—"),
         )
         for c in r["cases"]
@@ -340,7 +350,10 @@ def write_reports(folder, r):
                     str(a.get("op", "?")) + " " + str(a.get("selector", "?"))
                     for a in c["actions"]
                 )
-            settings = f"Geometry tolerance 0 CSS px. Image channel tolerance {c['allowance']['channel']}, up to {c['allowance']['percent']}% changed."
+            if c["visual"]:
+                settings = f"Geometry tolerance 0 CSS px. Image channel tolerance {c['allowance']['channel']}, up to {c['allowance']['percent']}% changed."
+            else:
+                settings = "Geometry tolerance 0 CSS px. Frame image not compared."
             if c["allowance"]["reason"]:
                 settings += " Allowance rationale: " + c["allowance"]["reason"]
             if c["regions"]:
@@ -359,7 +372,7 @@ def write_reports(folder, r):
                 + "<br>Snapshot "
                 + esc(c["snapshotSha256"])
                 + "<br>Reference "
-                + esc(c["referenceSha256"])
+                + esc(c["referenceSha256"] or "not compared")
                 + "</p><p>Ready condition · "
                 + esc(c.get("ready", "unverified"))
                 + "<br>Frame verification · "

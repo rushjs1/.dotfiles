@@ -1,31 +1,53 @@
 ---
 name: figma-repo-audit
-description: Verify the rendered web UI of a specific Git checkout, branch, or worktree against Figma. Use for a verdict-first implementation review with screenshots, recordings, complete findings and fixes.
+description: Audit a branch, commit or worktree against Figma frames for a final PASS/FAIL implementation review with screenshots, recordings and fixes. Use before merge or handoff. While building, use figma-frame-check for fast per-edit checks.
 ---
 
-Start the user-facing result with **PASS** or **FAIL** on its own line. Explain why in one sentence. On failure put **How to fix:** next and give the first actionable corrections. Link the HTML report and relevant images or recording. Use “verification incomplete” when the evidence failed. The audit reviews the implementation. Change application code only if the user also requests repairs.
+# Figma repo audit
 
-### Establish what the verdict covers
+Start the reply with **PASS** or **FAIL** on its own line, then one sentence on why. On FAIL, put **How to fix:** next with the first corrections. Link `report.html` and the images or recording that show each problem. On exit 2, say "verification incomplete". Change application code only when the user also asks for repairs.
 
-Read the sibling `figma-frame-check/SKILL.md` for design capture and selectors. Select the requested checkout, frames, viewports, themes and interaction states. Inspect the repository’s own app entry point, startup/build commands and components. Identify every frame/state in the brief and declare each in the manifest. If a requested comparison lacks usable evidence, retain it as a case so the overall audit fails with the gap visible. A PASS applies to the declared states, mapped properties and rendered frame pixels.
+The audit makes no Figma calls. It serves or launches the app from the checkout, drives each declared state in Chromium, and compares it with a local snapshot. A PASS covers the declared states, the properties their snapshots map, and the frame images.
 
-Get the reference from the design through the underlying skill. Reuse an approved pinned snapshot or refresh with its REST or local export capture path. A live “matches the latest mockup” request needs fresh design evidence. Record the version or source observation time. Never generate the expected reference from the application under test. Use independent ticket/design inputs for the manifest and pins, including when testing untrusted changes to the application. Prefer stable semantic selectors and map visible layout, typography, colors, spacing and text that matter. Add states for hover, selected/error/empty variants, theme and breakpoints when specified. Video documents the interaction. Compare each expected endpoint separately.
+## 1. Snapshots
 
-### Run the audit
+Capture each frame with figma-frame-check, steps 1–3 of [its SKILL.md](../figma-frame-check/SKILL.md). Reuse the snapshots captured while building; its `init` prints where each one lives. Capture from Figma, so the expectation stays independent of the code under review. The audit checks exactly the fields a snapshot maps, so map every property the review must cover. Each case needs the frame's 1× reference PNG beside its `spec.json`, unless the case sets `"visual": false` to compare properties only, as with an MCP capture that has no PNG. A property-only pass can miss artwork, icons, shadows and spacing outside the mapped fields, so get the PNG whenever you can.
 
-Use the manifest format in [references/manifest.md](references/manifest.md). The [order preview example](examples/order-preview/README.md) includes a runnable manifest, three pinned references and a one-pixel regression you can reproduce. Use an actual static checkout root or start the project’s normal server in the checkout. For generated assets, declare the project’s build step and serve its output. Command-based apps may need a clean dependency install in the disposable source checkout. Use the project’s lockfile, install command and package cache. Existing deployment or localhost URLs cannot identify the checkout. Put the manifest outside an isolated branch when you want the same design oracle across branches.
+Done when every frame, viewport, theme and interaction state in the brief has a snapshot, with a PNG for each visual case.
+
+## 2. Manifest
+
+Write the manifest per [references/manifest.md](references/manifest.md): one `app` and one case per state. Keep a requested state as a case even when its evidence is missing, so the gap fails the audit instead of shrinking it. To audit several branches against one design, keep the manifest outside the branches.
+
+Done when every state in the brief is a case with its route, actions, ready selector and snapshot.
+
+## 3. Run
 
 ```sh
 uv run "$SKILL/scripts/audit.py" --repo /path/to/worktree \
-  --manifest /path/to/design-audit.json --out /path/to/reports
+  --manifest /path/to/audit.json --out /path/to/reports
 ```
 
-Set `SKILL` to the directory containing this file. A worktree path includes its current uncommitted changes. Add `--ref branch-or-sha` for the committed revision in a temporary detached worktree. Use `--chromium /path/to/chromium` for a project-specific installation. Playwright needs its video encoder. If missing, install it in the same Playwright environment with `uv run --with playwright==1.65.3 playwright install ffmpeg`. Pass `--engine` only when the underlying skill is installed elsewhere.
+Set `SKILL` to this skill's directory. `--repo` audits the working tree with its uncommitted edits. Add `--ref BRANCH_OR_SHA` to audit a commit in a temporary worktree instead. `--help` lists the other flags. On a new machine, install the browser and video encoder once with `uv run --python 3.12 --with playwright==1.65.3 playwright install chromium ffmpeg`.
 
-The runner calls `figma-frame-check.check_page` against the actual browser, takes fresh screenshots and records each state. Geometry and pixel comparisons default to exact. Keep a separately reviewed allowance only when the design owner accepts a demonstrated rendering difference. Never increase it to clear a failing run. When an allowance is active, the report still enumerates exact changed pixel areas. Map small critical artwork as a region and use `rejectTruncation` for labels that must fit. For additional independent design observations missing from the tool’s field vocabulary, use the visual evidence and compare the relevant cropped frame or add a focused state before claiming PASS.
+Done when the command exits and stdout ends with the report path.
 
-### Read the result
+## 4. Read and report
 
-Open `report.html`. The first lines of stdout, Markdown and HTML give the same verdict. The summary lists states, checked properties, changed pixels and timings. Each state includes all recorded differences with selectors, design/actual values and fixes, links to its original images, pixel areas and the live browser recording. Inspect the overlay and reference before attributing a visual-only difference to a CSS rule. Source hints must point to real files. Link the confirmed component or stylesheet when explaining a fix.
+Open `report.html`. It opens with the same verdict, reason and fixes as stdout. Each state lists every difference with its selector, design value, rendered value and fix, next to the reference, the render, a changed-pixel overlay, magnified changes and the browser recording. Compare the overlay with the reference before tying a visual-only difference to a CSS rule. Name the component or stylesheet you confirmed in each fix.
 
-Exit 0 means every declared state passed. Exit 1 means the comparison finished and found differences. Exit 2 means verification was incomplete, possibly alongside measured differences. Both failure modes produce an overarching FAIL. Report actual elapsed times as measurements of the observed run. Use repeated, equal-work trials before making speedup claims.
+Done when the reply opens with the verdict and every finding has a fix and a link to its evidence.
+
+## Exit codes
+
+- `0`: every declared state passed.
+- `1`: the comparison finished and found differences.
+- `2`: verification incomplete, sometimes alongside differences.
+
+Exits 1 and 2 are both FAIL.
+
+## Gotchas
+
+- **Dev servers run in a copy.** When `app.command` runs in a checkout with ignored files, the audit copies only the Git-visible files, so `node_modules`, `.env` and build output are absent. Install dependencies in `app.prepare` and raise `app.timeoutSeconds` (default 60) to cover the install. Export runtime settings as environment variables in the shell that runs the audit, and the server inherits them.
+- **Calibrate the pixel allowance once.** Browser text rarely matches Figma pixel for pixel. For a text-heavy frame, audit a reviewed known-good build, set `visualAllowance` just above the measured difference, and record who approved it and why in `reason`. Keep that value fixed afterwards, and treat a later image failure as a finding to fix or take to the design owner.
+- **Geometry is exact.** Positions and sizes compare at 0 CSS px, while figma-frame-check's `verify` allows ±0.5, so a state that passed while building can fail here. Map `x`, `y`, `width` and `height` on boxes that must be exact. Check text through `text`, font and color fields, and leave text boxes to the frame image.
