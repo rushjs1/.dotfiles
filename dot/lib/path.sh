@@ -19,7 +19,7 @@ normalize_abs_path() {
       }
     }
     print "/", join("/", @out);
-  ' "$1"
+  ' -- "$1"
 }
 
 # Return 0 if $1 is a symlink whose destination resolves to $2 without
@@ -50,7 +50,7 @@ link_points_to() {
     }
     my $resolved = "/" . join("/", @out);
     exit($resolved eq $expected ? 0 : 1);
-  ' "$1" "$2" "${3:-0}"
+  ' -- "$1" "$2" "${3:-0}"
 }
 
 # Return 0 if $1/$2 and every intermediate component under $1 are real directories.
@@ -66,7 +66,7 @@ is_real_dir_path() {
       exit 1 unless -d $cur && !-l $cur;
     }
     exit 0;
-  ' "$1" "$2"
+  ' -- "$1" "$2"
 }
 
 # Print the first parent of $2 under $1 that is a symlink or non-directory file
@@ -89,5 +89,5 @@ find_bad_ancestor() {
       }
     }
     exit 1;
-  ' "$1" "$2"
+  ' -- "$1" "$2"
 }

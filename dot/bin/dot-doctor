@@ -79,6 +79,14 @@ target_flag="$(format_target_flag "$target")"
 non_repo_base="${TMPDIR:-/tmp}"
 [[ "$non_repo_base" == *:* ]] && non_repo_base="/tmp"
 non_repo_root="$(mktemp -d "$non_repo_base/dot-doctor-git.XXXXXX")"
+non_repo_root="$(CDPATH= cd -- "$non_repo_root" && pwd -P && printf x)"
+non_repo_root="${non_repo_root%$'\nx'}"
+if [[ "$non_repo_root" == *:* ]]; then
+  rmdir -- "$non_repo_root" 2>/dev/null || true
+  non_repo_root="$(mktemp -d /tmp/dot-doctor-git.XXXXXX)"
+  non_repo_root="$(CDPATH= cd -- "$non_repo_root" && pwd -P && printf x)"
+  non_repo_root="${non_repo_root%$'\nx'}"
+fi
 non_repo_dir="$non_repo_root/work"
 mkdir -p "$non_repo_dir"
 trap 'rm -rf -- "$non_repo_root"' EXIT
@@ -355,7 +363,7 @@ symlink_points_into_repo() {
     }
     my $resolved = "/" . join("/", @tail);
     exit(($resolved eq $repo_abs || index($resolved, $repo_abs . "/") == 0) ? 0 : 1);
-  ' "$1" "$2"
+  ' -- "$1" "$2"
 }
 
 run_doctor_git() {
@@ -427,7 +435,7 @@ if ((gitconfig_usable)); then
           }
         }
         exit 1;
-      ' "$repo_dir/home/common/.config/dotfiles/git.inc" "$git_inc_path" "$git_list_file"; then
+      ' -- "$repo_dir/home/common/.config/dotfiles/git.inc" "$git_inc_path" "$git_list_file"; then
         say_ok "Shared Git fragment (~/.config/dotfiles/git.inc) actively included by Git"
       elif [[ -e "$gitconfig_path" ]]; then
         say_warn "Local ~/.gitconfig does not include ~/.config/dotfiles/git.inc (see examples/git/README.md)"
@@ -437,16 +445,22 @@ if ((gitconfig_usable)); then
       git_name=""
       git_email=""
       git_origin=""
+      has_name_key=0
+      has_email_key=0
       if run_doctor_git config --includes --show-origin -z --get user.name >"$git_id_file" 2>/dev/null; then
-        git_name="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[1] if @f >= 2' "$git_id_file")"
+        has_name_key=1
+        git_name="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[1] if @f >= 2' -- "$git_id_file")"
       fi
       if run_doctor_git config --includes --show-origin -z --get user.email >"$git_id_file" 2>/dev/null; then
-        git_origin="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[0] if @f >= 1' "$git_id_file")"
-        git_email="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[1] if @f >= 2' "$git_id_file")"
+        has_email_key=1
+        git_origin="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[0] if @f >= 1' -- "$git_id_file")"
+        git_email="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[1] if @f >= 2' -- "$git_id_file")"
       fi
 
       if [[ -n "$git_name" && -n "$git_email" ]]; then
         say_ok "Default Git identity: $git_name <$git_email> ($git_origin)"
+      elif ((has_name_key || has_email_key)); then
+        say_warn "Default Git user.name or user.email is empty or incomplete (see examples/git/README.md)"
       else
         has_include_if="$(run_doctor_git config --includes --name-only --get-regexp '^includeif\.' 2>/dev/null || true)"
         if [[ -n "$has_include_if" ]]; then
@@ -528,7 +542,7 @@ if [[ "$profile" == "personal" || "$profile" == "omarchy" ]]; then
   elif perl -MCwd=abs_path -e '
     my ($a, $b) = (abs_path($ARGV[0]), abs_path($ARGV[1]));
     exit((defined($a) && defined($b) && $a eq $b) ? 0 : 1);
-  ' "$found_dot" "$repo_dir/dot/bin/dot"; then
+  ' -- "$found_dot" "$repo_dir/dot/bin/dot"; then
     say_ok "'dot' on PATH resolves to this checkout ($found_dot)"
   else
     say_warn "'dot' on PATH resolves to $found_dot instead of $repo_dir/dot/bin/dot (Graphviz also provides 'dot'; put ~/.dotfiles/dot/bin earlier on PATH)"

@@ -1143,6 +1143,11 @@ if grep -qF 'caller@repo.invalid' <<< "$doc_nogit_out"; then
   printf 'Caller repo identity leaked into dot doctor output even via TMPDIR.\n' >&2
   exit 1
 fi
+doc_reltmp_out="$(cd "$doc_caller_repo" && TMPDIR=. PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+if grep -qF 'caller@repo.invalid' <<< "$doc_reltmp_out"; then
+  printf 'Caller repo identity leaked into dot doctor output with relative TMPDIR=.\n' >&2
+  exit 1
+fi
 
 # Effective XDG ~/.config/git/config is validated even when ~/.gitconfig is absent.
 cat > "$doc_ok/.config/git/config" <<'EOF'
@@ -1160,12 +1165,18 @@ fi
 grep -qF '[fail] Malformed Git configuration' <<< "$doc_xdg_bad"
 rm -f "$doc_ok/.config/git/config"
 
-# Empty user.name / user.email values must warn instead of printing [ok] Default Git identity: <>.
-printf '[user]\n\tname = \n\temail = \n' > "$doc_ok/.gitconfig"
+# Empty user.name / user.email values must warn instead of printing [ok] Default Git identity: <> (even when includeIf exists).
+cat > "$doc_ok/.gitconfig" <<'EOF'
+[user]
+	name =
+	email =
+[includeIf "gitdir:~/work/"]
+	path = ~/.config/git/work.inc
+EOF
 doc_empty_id="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
-grep -qF '[warn] Default Git user.name or user.email is unset' <<< "$doc_empty_id"
-if grep -qF 'Default Git identity:' <<< "$doc_empty_id"; then
-  printf 'Empty Git identity values should not report [ok] Default Git identity.\n' >&2
+grep -qF '[warn] Default Git user.name or user.email is empty or incomplete' <<< "$doc_empty_id"
+if grep -qF 'Default Git identity:' <<< "$doc_empty_id" || grep -qF '[info] No default Git identity outside conditional roots' <<< "$doc_empty_id"; then
+  printf 'Empty Git identity values should warn even when includeIf is present.\n' >&2
   exit 1
 fi
 
@@ -1571,7 +1582,7 @@ while time.time() < deadline:
         if b'[personal/work/both/skip]' in buf and 'm' not in sent:
             os.write(master, b'personal\n'); sent.add('m')
         if b'Personal Git user.name:' in buf and 'pn' not in sent:
-            os.write(master, b'Carey #2\n'); sent.add('pn')
+            os.write(master, b'-Carey #2\n'); sent.add('pn')
         if b'Personal Git user.email:' in buf and 'pe' not in sent:
             os.write(master, b'carey@fixture.test\n'); sent.add('pe')
     if p.poll() is not None: break
@@ -1580,7 +1591,38 @@ rc = p.wait(timeout=5)
 if rc != 0:
     sys.stderr.write(buf.decode('utf-8', 'replace')); sys.exit(rc)
 PY
-  [[ "$(git config --file "$pty_nogit_home/.config/git/personal.inc" --get user.name)" == "Carey #2" ]]
+  [[ "$(git config --file "$pty_nogit_home/.config/git/personal.inc" --get user.name)" == "-Carey #2" ]]
+
+  # Without git, dot init must refuse to wire an unverified/invalid pre-existing fragment.
+  pty_nogit_bad="$scratch/init-pty-nogit-bad"
+  mkdir -p "$pty_nogit_bad/.config/git"
+  printf '[invalid\n' > "$pty_nogit_bad/.config/git/personal.inc"
+  python3 - "$dot" "$pty_nogit_bad" "$pty_nogit_bin" <<'PY'
+import os, pty, select, subprocess, sys, time
+dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
+master, slave = pty.openpty()
+env = dict(os.environ, HOME=home, PATH=path)
+p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+buf = b''
+sent = set()
+deadline = time.time() + 20
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.1)
+    if r:
+        try: chunk = os.read(master, 4096)
+        except OSError: break
+        if not chunk: break
+        buf += chunk
+        if b'[personal/work/both/skip]' in buf and 'm' not in sent:
+            os.write(master, b'personal\n'); sent.add('m')
+    if p.poll() is not None: break
+os.close(master)
+rc = p.wait(timeout=5)
+if rc != 0:
+    sys.stderr.write(buf.decode('utf-8', 'replace')); sys.exit(rc)
+PY
+  [[ ! -e "$pty_nogit_bad/.gitconfig" ]]
 fi
 
 # 15j. Real zsh PATH wiring puts ~/.dotfiles/dot/bin ahead of Graphviz 'dot'.
@@ -1777,7 +1819,7 @@ if HOME="$up_home" PATH="$up_nostow" "$up_work/dot/bin/dot" update --skip-pull -
   exit 1
 fi
 
-# 16g. Upstream commit starting to track an ignored local file must NOT overwrite it.
+# 16g. Upstream commit starting to track an ignored local file (including newline-named) must NOT overwrite it.
 git -C "$up_work" reset --hard -q "$expected_new_head"
 git -C "$up_push" reset --hard -q "$expected_new_head"
 git -C "$up_push" push -q --force origin "$up_branch"
@@ -1801,6 +1843,65 @@ grep -qF 'would overwrite ignored local file' <<< "$ign_out"
 [[ "$(cat "$up_work/cache.local")" == "precious-local-cache" ]]
 [[ "$(git -C "$up_work" rev-parse HEAD)" == "$ign_head_before" ]]
 rm -f "$up_work/cache.local"
+
+# Also test an ignored file literally named $'\n' (both dry-run after fetch and live update).
+git -C "$up_work" pull -q --ff-only
+printf '*\n' > "$up_work/.git/info/exclude"
+printf 'precious-nl\n' > "$up_work/"$'\n'
+printf 'upstream-nl\n' > "$up_push/"$'\n'
+git -C "$up_push" add -f -- $'\n'
+git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'track newline filename upstream'
+git -C "$up_push" push -q origin "$up_branch"
+git -C "$up_work" fetch -q origin
+nl_head_before="$(git -C "$up_work" rev-parse HEAD)"
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages --dry-run >/dev/null 2>&1; then
+  printf 'Expected dot update --dry-run to refuse overwriting newline-named ignored file.\n' >&2
+  exit 1
+fi
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages >/dev/null 2>&1; then
+  printf 'Expected dot update to refuse overwriting newline-named ignored file.\n' >&2
+  exit 1
+fi
+[[ "$(cat "$up_work/"$'\n')" == "precious-nl" ]]
+[[ "$(git -C "$up_work" rev-parse HEAD)" == "$nl_head_before" ]]
+rm -f -- "$up_work/"$'\n'
+: > "$up_work/.git/info/exclude"
+
+# 16g-deleted. Deleted upstream branch must NOT merge cached remote-tracking tip.
+git -C "$up_work" pull -q --ff-only
+git -C "$up_work" checkout -qb feat-del
+git -C "$up_work" push -q -u origin feat-del
+git -C "$up_push" fetch -q origin
+git -C "$up_push" checkout -qb feat-del origin/feat-del
+printf 'feat-tip\n' > "$up_push/home/common/feat-del.txt"
+git -C "$up_push" add home/common/feat-del.txt
+git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'feat tip'
+git -C "$up_push" push -q origin feat-del
+git -C "$up_work" fetch -q origin
+git -C "$up_push" push -q origin :feat-del
+del_head_before="$(git -C "$up_work" rev-parse HEAD)"
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages >/dev/null 2>&1; then
+  printf 'Expected dot update to fail when upstream branch was deleted on remote.\n' >&2
+  exit 1
+fi
+[[ "$(git -C "$up_work" rev-parse HEAD)" == "$del_head_before" ]]
+[[ ! -L "$up_home/feat-del.txt" ]]
+git -C "$up_work" checkout -q "$up_branch"
+git -C "$up_work" branch -qD feat-del
+
+# 16g-dangling. Dangling .git symlink must fail closed rather than falling back to non-checkout.
+up_dangling="$scratch/up-dangling"
+up_dangling_home="$scratch/up-dangling-home"
+mkdir -p "$up_dangling/dot/bin" "$up_dangling/dot/lib" "$up_dangling/home/common" "$up_dangling/home/client" "$up_dangling/skills" "$up_dangling_home"
+cp "$repo_dir/dot/bin/"{dot,dot-update,dot-doctor} "$up_dangling/dot/bin/"
+cp "$repo_dir/dot/lib/"*.sh "$up_dangling/dot/lib/"
+printf 'dangling-client\n' > "$up_dangling/home/client/.zshrc"
+ln -s "$scratch/no-such-git-meta" "$up_dangling/.git"
+if HOME="$up_dangling_home" PATH="$up_stubs:$PATH" "$up_dangling/dot/bin/dot" update client --skip-packages >/dev/null 2>&1; then
+  printf 'Expected dangling .git symlink to fail dot update before restow.\n' >&2
+  exit 1
+fi
+[[ ! -e "$up_dangling_home/.zshrc" && ! -L "$up_dangling_home/.zshrc" ]]
 
 # 16g-ahead. Local commit ahead of upstream is already up to date (not falsely diverged).
 git -C "$up_work" pull -q --ff-only

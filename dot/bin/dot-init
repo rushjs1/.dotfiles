@@ -520,7 +520,11 @@ setup_local_git_identity() {
         printf '[warn] Existing identity fragment %s is not readable; configure Git identity manually\n' "$f"
         return 2
       fi
-      if command -v git >/dev/null 2>&1 && ! git config --file "$f" --list >/dev/null 2>&1; then
+      if ! command -v git >/dev/null 2>&1; then
+        printf '[warn] Cannot validate existing identity fragment %s without git; install git or configure ~/.gitconfig manually\n' "$f"
+        return 2
+      fi
+      if ! git config --file "$f" --list >/dev/null 2>&1; then
         printf '[warn] Existing identity fragment %s has invalid Git syntax; fix it before configuring ~/.gitconfig\n' "$f"
         return 2
       fi
@@ -590,7 +594,7 @@ setup_local_git_identity() {
       $s =~ s/\\/\\\\/g;
       $s =~ s/"/\\"/g;
       print "\"$s\"";
-    ' "$1"
+    ' -- "$1"
   }
 
   _write_identity_inc() {

@@ -97,30 +97,30 @@ load_selected_skills
 # 1. Pull latest dotfiles changes (fast-forward only, strict dirty & ignored-collision checks).
 check_ignored_incoming_collisions() {
   local upstream="$1"
-  local tmp_ign tmp_inc
+  local tmp_ign tmp_inc tmp_hits perl_rc=0
   tmp_ign="$(mktemp "${TMPDIR:-/tmp}/dot-upd-ign.XXXXXX")"
   tmp_inc="$(mktemp "${TMPDIR:-/tmp}/dot-upd-inc.XXXXXX")"
+  tmp_hits="$(mktemp "${TMPDIR:-/tmp}/dot-upd-hits.XXXXXX")"
   if ! GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" ls-files --others --ignored --exclude-standard -z >"$tmp_ign"; then
-    rm -f -- "$tmp_ign" "$tmp_inc"
+    rm -f -- "$tmp_ign" "$tmp_inc" "$tmp_hits"
     printf 'Failed to inspect ignored files in %s.\n' "$repo_dir" >&2
     return 2
   fi
   if ! GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" diff --name-only -z HEAD "$upstream" >"$tmp_inc"; then
-    rm -f -- "$tmp_ign" "$tmp_inc"
+    rm -f -- "$tmp_ign" "$tmp_inc" "$tmp_hits"
     printf 'Failed to inspect incoming upstream paths in %s.\n' "$repo_dir" >&2
     return 2
   fi
 
-  local collisions=""
-  collisions="$(perl -e '
+  perl -e '
     use strict;
     use warnings;
     my ($ign_file, $inc_file) = @ARGV;
     local $/;
-    open my $f1, "<", $ign_file or die;
+    open my $f1, "<", $ign_file or exit 2;
     my @ign = grep { length $_ } split /\0/, <$f1>;
     close $f1;
-    open my $f2, "<", $inc_file or die;
+    open my $f2, "<", $inc_file or exit 2;
     my @inc = grep { length $_ } split /\0/, <$f2>;
     close $f2;
     exit 0 unless @ign && @inc;
@@ -133,16 +133,26 @@ check_ignored_incoming_collisions() {
         }
       }
     }
-    print join("\n", @hits);
-  ' "$tmp_ign" "$tmp_inc")"
-  rm -f -- "$tmp_ign" "$tmp_inc"
+    exit 0 unless @hits;
+    for my $h (@hits) {
+      (my $disp = $h) =~ s/\n/\\n/g;
+      print "$disp\n";
+    }
+    exit 3;
+  ' -- "$tmp_ign" "$tmp_inc" >"$tmp_hits" || perl_rc=$?
 
-  if [[ -n "$collisions" ]]; then
+  if [[ $perl_rc -eq 3 ]]; then
     printf 'Incoming upstream changes would overwrite ignored local file(s) in %s:\n' "$repo_dir" >&2
-    printf '%s\n' "$collisions" >&2
+    cat "$tmp_hits" >&2
     printf 'Move or remove those ignored file(s), or rerun with --skip-pull.\n' >&2
+    rm -f -- "$tmp_ign" "$tmp_inc" "$tmp_hits"
     return 1
+  elif [[ $perl_rc -ne 0 ]]; then
+    rm -f -- "$tmp_ign" "$tmp_inc" "$tmp_hits"
+    printf 'Failed to compare ignored files against incoming upstream paths in %s.\n' "$repo_dir" >&2
+    return 2
   fi
+  rm -f -- "$tmp_ign" "$tmp_inc" "$tmp_hits"
   return 0
 }
 head_advanced=0
@@ -155,7 +165,7 @@ else
     exit 1
   fi
 
-  if [[ ! -e "$repo_dir/.git" ]]; then
+  if [[ ! -e "$repo_dir/.git" && ! -L "$repo_dir/.git" ]]; then
     printf '[warn] %s is not the root of a Git checkout; skipping pull and refreshing from local files\n' "$repo_dir"
   else
     if ! top_raw="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" rev-parse --show-toplevel 2>&1 && printf x)"; then
@@ -199,9 +209,17 @@ else
       old_head="$(git -C "$repo_dir" rev-parse HEAD)"
       branch_name="${branch_ref#refs/heads/}"
       upstream_remote="$(git -C "$repo_dir" config --get "branch.${branch_name}.remote" 2>/dev/null || true)"
+      upstream_merge="$(git -C "$repo_dir" config --get "branch.${branch_name}.merge" 2>/dev/null || true)"
+      merge_target="$upstream_ref"
       printf '[step] Updating dotfiles checkout (fast-forward from %s)\n' "$upstream_ref"
       if [[ "$upstream_remote" == "." ]]; then
         :
+      elif [[ -n "$upstream_remote" && -n "$upstream_merge" ]]; then
+        if ! git -C "$repo_dir" fetch -- "$upstream_remote" "$upstream_merge"; then
+          printf 'git fetch failed (remote unreachable or upstream ref deleted). Resolve Git state or rerun with --skip-pull.\n' >&2
+          exit 1
+        fi
+        merge_target="FETCH_HEAD"
       elif [[ -n "$upstream_remote" ]]; then
         if ! git -C "$repo_dir" fetch -- "$upstream_remote"; then
           printf 'git fetch failed. Resolve remote access or rerun with --skip-pull.\n' >&2
@@ -213,12 +231,12 @@ else
           exit 1
         fi
       fi
-      if git -C "$repo_dir" merge-base --is-ancestor "$upstream_ref" HEAD 2>/dev/null; then
+      if git -C "$repo_dir" merge-base --is-ancestor "$merge_target" HEAD 2>/dev/null; then
         new_head="$old_head"
         printf '[ok]   Checkout already up to date (%s)\n' "${new_head:0:7}"
-      elif git -C "$repo_dir" merge-base --is-ancestor HEAD "$upstream_ref" 2>/dev/null; then
-        check_ignored_incoming_collisions "$upstream_ref" || exit 1
-        if ! git -C "$repo_dir" merge --ff-only "$upstream_ref"; then
+      elif git -C "$repo_dir" merge-base --is-ancestor HEAD "$merge_target" 2>/dev/null; then
+        check_ignored_incoming_collisions "$merge_target" || exit 1
+        if ! git -C "$repo_dir" merge --no-overwrite-ignore --ff-only "$merge_target"; then
           printf 'git merge --ff-only failed. Resolve Git state or rerun with --skip-pull.\n' >&2
           exit 1
         fi
