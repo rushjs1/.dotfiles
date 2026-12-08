@@ -1,0 +1,439 @@
+#!/usr/bin/env perl
+# Single-process filesystem, ownership, legacy, and preflight inspector for `dot`.
+# Emits NUL-delimited records so paths with spaces, quotes, or newlines are safe.
+use strict;
+use warnings;
+use Cwd qw(abs_path);
+use File::Basename qw(basename dirname);
+
+my @ALL_PKGS = qw(common full client omarchy);
+my %PROFILE_PKGS = (
+  personal => [qw(common full)],
+  omarchy  => [qw(common full omarchy)],
+  client   => [qw(common client)],
+);
+my @SKILL_ROOTS = qw(.agents/skills .claude/skills .gemini/config/skills .pi/agent/skills);
+my @CLIENT_SKILLS = qw(handoffs incremental-commits simplification);
+
+# Target => old-repo-relative pairs created by main's legacy install.sh.
+my @LEGACY_PAIRS = (
+  ['.ideavimrc', '.ideavimrc'], ['.gitconfig', '.gitconfig'],
+  ['.zshrc', '.zshrc'], ['.wezterm.lua', '.wezterm.lua'],
+  ['.config/ghostty/config', 'ghostty/config'],
+  ['.config/ghostty/config.linux', 'ghostty/config.linux'],
+  ['.config/herdr/config.toml', 'herdr/config.toml'],
+  ['.config/hypr/bindings.lua', 'hypr/bindings.lua'],
+  ['.config/hypr/input.lua', 'hypr/input.lua'],
+  ['.config/nvim', 'nvim-lazy'],
+  ['.config/omarchy/shell.json', 'omarchy/shell.json'],
+  ['.config/zsh/config.linux', 'zsh/config.linux'],
+  ['.local/share/fonts/dotfiles-meslo.ttf', 'assets/mesloNerdFont.ttf'],
+);
+my %LEGACY_MAP = map { $_->[0] => $_->[1] } @LEGACY_PAIRS;
+my @CLIENT_LEGACY_DIRS = (
+  '.config/ghostty', '.config/herdr', '.config/nvim', '.config/zsh',
+  '.agents/skills', '.claude/skills', 'Library/Application Support/Code/User',
+);
+
+# --- Path and symlink ownership helpers ---
+
+sub _lexical_parts {
+  my ($raw, $forbid_symlink_dotdot) = @_;
+  my @out;
+  for my $seg (split m{/}, $raw, -1) {
+    next if $seg eq '' || $seg eq '.';
+    if ($seg eq '..') {
+      return undef if $forbid_symlink_dotdot && @out && -l ('/' . join('/', @out));
+      pop @out if @out;
+    } else {
+      push @out, $seg;
+    }
+  }
+  return \@out;
+}
+
+sub normalize_abs_path { '/' . join('/', @{ _lexical_parts($_[0], 0) }) }
+
+# Exact ownership check: never collapses '..' across a symlink component.
+sub link_points_to {
+  my ($link, $expected, $require_rel) = @_;
+  my $dest = readlink($link);
+  return 0 unless defined $dest;
+  return 0 if $require_rel && $dest =~ m{^/};
+  my $parts = _lexical_parts(($dest =~ m{^/}) ? $dest : dirname($link) . "/$dest", 1);
+  return (defined $parts && ('/' . join('/', @$parts)) eq $expected) ? 1 : 0;
+}
+
+sub is_real_dir_path {
+  my ($base, $rel) = @_;
+  my $cur = $base;
+  for my $seg (split m{/}, $rel, -1) {
+    next if $seg eq '' || $seg eq '.';
+    $cur .= "/$seg";
+    return 0 unless -d $cur && !-l $cur;
+  }
+  return 1;
+}
+
+sub find_bad_ancestor {
+  my ($base, $rel) = @_;
+  my @segs = grep { $_ ne '' && $_ ne '.' } split m{/}, $rel, -1;
+  pop @segs;
+  my ($cur, @pfx) = ($base);
+  for my $seg (@segs) {
+    push @pfx, $seg;
+    $cur .= "/$seg";
+    return join('/', @pfx) if -l $cur || (-e $cur && !-d $cur);
+  }
+  return undef;
+}
+
+# Doctor repo-containment check: resolves directory aliases via abs_path and
+# falls back to the longest existing ancestor for dangling links.
+sub symlink_points_into_repo {
+  my ($link, $repo) = @_;
+  my $repo_abs = abs_path($repo) // $repo;
+  $repo_abs =~ s{/*$}{};
+  my $in_repo = sub { $_[0] eq $repo_abs || index($_[0], "$repo_abs/") == 0 };
+
+  my $real = abs_path($link);
+  return $in_repo->($real) ? 1 : 0 if defined $real;
+  my $dest = readlink($link);
+  return 0 unless defined $dest;
+  my @out = @{ _lexical_parts(($dest =~ m{^/} ? $dest : dirname($link) . "/$dest"), 0) };
+  my @tail;
+  while (@out) {
+    if (defined(my $p = abs_path('/' . join('/', @out)))) {
+      return $in_repo->(@tail ? "$p/" . join('/', @tail) : $p) ? 1 : 0;
+    }
+    unshift @tail, pop @out;
+  }
+  return $in_repo->('/' . join('/', @tail)) ? 1 : 0;
+}
+
+sub walk_symlinks {
+  my ($base, $rel_dir, $max_depth, $cb) = @_;
+  my @stack = ([$rel_dir, 0]);
+  while (@stack) {
+    my ($cur, $depth) = @{ pop @stack };
+    my $abs = $cur eq '' ? $base : "$base/$cur";
+    opendir(my $dh, $abs) or next;
+    my @entries = sort grep { $_ ne '.' && $_ ne '..' } readdir($dh);
+    closedir($dh);
+    for my $name (@entries) {
+      my $rel = $cur eq '' ? $name : "$cur/$name";
+      my $full = "$base/$rel";
+      if (-l $full) { $cb->($rel, $full); }
+      elsif (-d $full && (!defined($max_depth) || $depth + 1 < $max_depth)) {
+        push @stack, [$rel, $depth + 1];
+      }
+    }
+  }
+}
+
+# --- Legacy pre-Stow and migration scanners ---
+
+sub is_legacy_config_link {
+  my ($target, $rel, $from) = @_;
+  my $full = "$target/$rel";
+  return 0 unless -l $full;
+  return 1 if link_points_to($full, "$from/work-env/home/$rel", 0);
+  return exists($LEGACY_MAP{$rel}) && link_points_to($full, "$from/$LEGACY_MAP{$rel}", 0) ? 1 : 0;
+}
+
+sub scan_work_env {
+  my ($target, $from, $emit) = @_;
+  my $chk = sub { $emit->($_[0]) if link_points_to($_[1], "$from/work-env/home/$_[0]", 0) };
+  walk_symlinks($target, '', 1, $chk);
+  walk_symlinks($target, '.config', 1, $chk) if is_real_dir_path($target, '.config');
+  for my $dir (@CLIENT_LEGACY_DIRS) {
+    walk_symlinks($target, $dir, undef, $chk) if is_real_dir_path($target, $dir);
+  }
+}
+
+sub list_legacy_config_links {
+  my ($target, $from) = @_;
+  my (%seen, @out);
+  my $emit = sub { push @out, $_[0] unless $seen{$_[0]}++ };
+  for my $pair (@LEGACY_PAIRS) {
+    my ($rel) = @$pair;
+    if (defined(my $bad = find_bad_ancestor($target, $rel))) {
+      $emit->($bad) if -l "$target/$bad" && is_legacy_config_link($target, $bad, $from);
+    } elsif (-l "$target/$rel" && is_legacy_config_link($target, $rel, $from)) {
+      $emit->($rel);
+    }
+  }
+  scan_work_env($target, $from, $emit);
+  return @out;
+}
+
+sub scan_migrate {
+  my ($target, $from) = @_;
+  my (%seen, @matches, @conflicts);
+  my $emit = sub { push @matches, $_[0] unless $seen{$_[0]}++ };
+  for my $pair (@LEGACY_PAIRS) {
+    my ($rel, $old) = @$pair;
+    my $full = "$target/$rel";
+    if (defined(my $bad = find_bad_ancestor($target, $rel))) {
+      if (-l "$target/$bad" && link_points_to("$target/$bad", "$from/work-env/home/$bad", 0)) {
+        $emit->($bad);
+      } else {
+        push @conflicts, "parent symlink or non-directory: $bad (blocks $rel)";
+      }
+    } elsif (-l $full) {
+      if (link_points_to($full, "$from/$old", 0) || link_points_to($full, "$from/work-env/home/$rel", 0)) {
+        $emit->($rel);
+      } else {
+        push @conflicts, "foreign symlink: $rel -> " . readlink($full);
+      }
+    } elsif (-e $full) {
+      next if ($rel eq '.config/nvim' && -d $full) || $rel eq '.gitconfig';
+      push @conflicts, "regular file: $rel";
+    }
+  }
+  for my $root (@SKILL_ROOTS) {
+    next unless is_real_dir_path($target, $root);
+    walk_symlinks($target, $root, 1, sub {
+      $emit->($_[0]) if link_points_to($_[1], "$from/skills/" . basename($_[0]), 0);
+    });
+  }
+  scan_work_env($target, $from, $emit);
+  return (\@matches, \@conflicts);
+}
+
+# --- Batched package, skill, and preflight inventory ---
+
+sub walk_files {
+  my ($root) = @_;
+  return () unless -d $root;
+  my @files;
+  my @stack = ('');
+  while (@stack) {
+    my $dir = pop @stack;
+    my $abs = $dir eq '' ? $root : "$root/$dir";
+    opendir(my $dh, $abs) or die "Cannot read $abs: $!\n";
+    my @entries = sort grep { $_ ne '.' && $_ ne '..' } readdir($dh);
+    closedir($dh);
+    for my $name (@entries) {
+      my $rel = $dir eq '' ? $name : "$dir/$name";
+      my $full = "$root/$rel";
+      if (-l $full || -f $full) { push @files, $rel unless $name eq '.DS_Store'; }
+      elsif (-d $full)          { push @stack, $rel; }
+    }
+  }
+  return @files;
+}
+
+sub managed_symlinks {
+  my ($repo, $target) = @_;
+  my (%seen_root, @roots, @links);
+  if (opendir(my $dh, "$repo/home")) {
+    for my $pkg (sort grep { $_ ne '.' && $_ ne '..' && -d "$repo/home/$_" } readdir($dh)) {
+      for my $rel (walk_files("$repo/home/$pkg")) {
+        next if index($rel, '/') < 0 || index($rel, '.config/') == 0;
+        my $r = $rel =~ m{^\.local/share/([^/]+)/}               ? ".local/share/$1"
+              : $rel =~ m{^Library/Application Support/([^/]+)/([^/]+)/} ? "Library/Application Support/$1/$2"
+              : (split m{/}, $rel, 2)[0];
+        push @roots, $r unless $seen_root{$r}++;
+      }
+    }
+    closedir($dh);
+  }
+  my $add = sub { push @links, $_[0] };
+  walk_symlinks($target, '', 1, $add);
+  walk_symlinks($target, '.config', undef, $add) if is_real_dir_path($target, '.config');
+  for my $root (@roots) {
+    my $parent = dirname($root);
+    if (($parent eq '.' || is_real_dir_path($target, $parent)) && -l "$target/$root") { push @links, $root; }
+    elsif (is_real_dir_path($target, $root)) { walk_symlinks($target, $root, undef, $add); }
+  }
+  return @links;
+}
+
+sub owner_pkg {
+  my ($repo, $target, $rel) = @_;
+  return undef unless -l "$target/$rel";
+  for my $pkg (@ALL_PKGS) { return $pkg if link_points_to("$target/$rel", "$repo/home/$pkg/$rel", 1); }
+  return undef;
+}
+
+sub selected_skills {
+  my ($repo, $profile) = @_;
+  return @CLIENT_SKILLS if $profile eq 'client';
+  opendir(my $dh, "$repo/skills") or return ();
+  my @sk = grep { $_ ne '.' && $_ ne '..' && -f "$repo/skills/$_/SKILL.md" } sort readdir($dh);
+  closedir($dh);
+  return @sk;
+}
+
+sub is_stale {
+  my ($repo, $target, $rel, $pkg_set) = @_;
+  my $pkg = owner_pkg($repo, $target, $rel);
+  return (defined $pkg && $pkg_set->{$pkg} && (!-e "$target/$rel" || -d "$target/$rel")) ? 1 : 0;
+}
+
+sub classify_link {
+  my ($repo, $target, $rel, $kind, $check_other) = @_;
+  return ['legacy', $rel, readlink("$target/$rel")] if is_legacy_config_link($target, $rel, $repo);
+  if ($check_other && defined(my $op = owner_pkg($repo, $target, $rel))) {
+    return ['other_profile', $rel, $op];
+  }
+  return [$kind, $rel, readlink("$target/$rel")];
+}
+
+sub collect_inventory {
+  my ($repo, $target, $profile, $allow_dangling) = @_;
+  my $pkgs = $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n";
+  my %pkg_set = map { $_ => 1 } @$pkgs;
+  my @skills = selected_skills($repo, $profile);
+  my (%seen, %anc_seen, @blockers, @miss_cfg, @miss_sk);
+  my ($tot_cfg, $lnk_cfg, $tot_sk, $lnk_sk) = (0, 0, 0, 0);
+
+  for my $pkg (@$pkgs) {
+    my $root = "$repo/home/$pkg";
+    if (!-d $root) { push @blockers, ['fatal_missing_pkg', $pkg, $root]; next; }
+    for my $rel (walk_files($root)) {
+      $tot_cfg++;
+      if ($seen{$rel}++) { push @blockers, ['fatal_duplicate', $rel, $pkg]; next; }
+      if (defined(my $bad = find_bad_ancestor($target, $rel))) {
+        next if ($allow_dangling && is_stale($repo, $target, $bad, \%pkg_set)) || $anc_seen{$bad}++;
+        push @blockers, -l "$target/$bad"
+          ? classify_link($repo, $target, $bad, 'parent_symlink', 1)
+          : ['parent_file', $bad, 'not a directory'];
+        next;
+      }
+      my ($dest, $exp) = ("$target/$rel", "$repo/home/$pkg/$rel");
+      if (-l $dest) {
+        if (link_points_to($dest, $exp, 1)) { $lnk_cfg++; }
+        elsif (!($allow_dangling && is_stale($repo, $target, $rel, \%pkg_set))) {
+          push @blockers, classify_link($repo, $target, $rel, 'conflict_symlink', 1);
+        }
+      } elsif (-d $dest) { push @blockers, ['conflict_dir',  $rel, 'existing directory']; }
+      elsif (-e $dest)   { push @blockers, ['conflict_file', $rel, 'existing file']; }
+      else               { push @miss_cfg, $rel; }
+    }
+  }
+
+  for my $root (@SKILL_ROOTS) {
+    my $bad = find_bad_ancestor($target, "$root/placeholder");
+    if (defined $bad && !$anc_seen{$bad}++) {
+      push @blockers, -l "$target/$bad"
+        ? classify_link($repo, $target, $bad, 'parent_symlink', 0)
+        : ['parent_file', $bad, 'not a directory'];
+    }
+    for my $name (@skills) {
+      $tot_sk++;
+      next if defined $bad;
+      my ($exp, $dest) = ("$repo/skills/$name", "$target/$root/$name");
+      if (!-f "$exp/SKILL.md") { push @blockers, ['fatal_missing_skill', "$root/$name", "$exp/SKILL.md"]; next; }
+      if (-l $dest) {
+        if (link_points_to($dest, $exp, 0)) { $lnk_sk++ if -e $dest; }
+        else { push @blockers, classify_link($repo, $target, "$root/$name", 'conflict_symlink', 0); }
+      } elsif (-d $dest) { push @blockers, ['conflict_dir',  "$root/$name", 'existing directory']; }
+      elsif (-e $dest)   { push @blockers, ['conflict_file', "$root/$name", 'existing file']; }
+      else               { push @miss_sk, "$root/$name"; }
+    }
+  }
+  return (\@blockers, $lnk_cfg, $tot_cfg, \@miss_cfg, $lnk_sk, $tot_sk, \@miss_sk, \@skills);
+}
+
+sub owned_skills {
+  my ($repo, $target, $profile, $only_stale) = @_;
+  my %sel = map { $_ => 1 } selected_skills($repo, $profile);
+  my @out;
+  for my $root (@SKILL_ROOTS) {
+    next unless is_real_dir_path($target, $root);
+    walk_symlinks($target, $root, 1, sub {
+      my ($rel, $full) = @_;
+      my $name = basename($rel);
+      return unless link_points_to($full, "$repo/skills/$name", 0);
+      push @out, $rel if ($only_stale ? !-e $full : ($sel{$name} || !-e $full));
+    });
+  }
+  return @out;
+}
+
+# --- CLI dispatch ---
+
+my $cmd = shift @ARGV // die "Missing inspect command\n";
+
+if ($cmd eq 'normalize')           { print normalize_abs_path($ARGV[0]); }
+elsif ($cmd eq 'repo-link')        { exit(symlink_points_into_repo($ARGV[0], $ARGV[1]) ? 0 : 1); }
+elsif ($cmd eq 'same-path')        { my ($a, $b) = (abs_path($ARGV[0]), abs_path($ARGV[1])); exit(defined($a) && defined($b) && $a eq $b ? 0 : 1); }
+elsif ($cmd eq 'is-legacy-config') { exit(is_legacy_config_link($ARGV[1], $ARGV[2], $ARGV[0]) ? 0 : 1); }
+elsif ($cmd eq 'profile') {
+  my %has;
+  for my $rel (managed_symlinks($ARGV[0], $ARGV[1])) {
+    my $p = owner_pkg($ARGV[0], $ARGV[1], $rel);
+    $has{$p} = 1 if defined $p;
+  }
+  print($has{client} && ($has{full} || $has{omarchy}) ? 'mixed'
+      : $has{omarchy} ? 'omarchy' : $has{client} ? 'client' : $has{full} ? 'full' : 'none', "\n");
+} elsif ($cmd eq 'legacy-config') {
+  print "$_\0" for list_legacy_config_links($ARGV[1], ($ARGV[2] // '') ne '' ? $ARGV[2] : $ARGV[0]);
+} elsif ($cmd eq 'owned-links') {
+  my ($repo, $target, $profile, $only_stale) = @ARGV;
+  my %pkg_set = map { $_ => 1 } @{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" };
+  for my $rel (managed_symlinks($repo, $target)) {
+    my $p = owner_pkg($repo, $target, $rel);
+    next unless defined $p && $pkg_set{$p};
+    print "$rel\0" if !$only_stale || !-e "$target/$rel" || -d "$target/$rel";
+  }
+} elsif ($cmd eq 'owned-skills') {
+  print "$_\0" for owned_skills(@ARGV);
+} elsif ($cmd eq 'missing-skills') {
+  my ($repo, $target, $profile) = @ARGV;
+  for my $root (@SKILL_ROOTS) {
+    for my $name (selected_skills($repo, $profile)) {
+      my $exp = "$repo/skills/$name";
+      print "$root\0$name\0$exp\0" unless link_points_to("$target/$root/$name", $exp, 0);
+    }
+  }
+} elsif ($cmd eq 'preflight') {
+  my ($blockers) = collect_inventory(@ARGV);
+  print "$_->[0]\0$_->[1]\0$_->[2]\0" for @$blockers;
+} elsif ($cmd eq 'prospective') {
+  my ($repo, $target, $profile) = @ARGV;
+  for my $pkg (@{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" }) {
+    for my $rel (walk_files("$repo/home/$pkg")) {
+      my $exp = "$repo/home/$pkg/$rel";
+      print "LINK: $rel => $exp\n" unless link_points_to("$target/$rel", $exp, 1);
+    }
+  }
+  for my $root (@SKILL_ROOTS) {
+    for my $name (selected_skills($repo, $profile)) {
+      my $exp = "$repo/skills/$name";
+      print "LINK: $root/$name => $exp\n" unless link_points_to("$target/$root/$name", $exp, 0);
+    }
+  }
+} elsif ($cmd eq 'doctor') {
+  my ($repo, $target, $profile) = @ARGV;
+  my %pkg_set = map { $_ => 1 } @{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" };
+  my ($blockers, $lc, $tc, $mc, $ls, $ts, $ms, $skills) = collect_inventory($repo, $target, $profile, 1);
+  my $sc = grep { is_stale($repo, $target, $_, \%pkg_set) } managed_symlinks($repo, $target);
+  my $ss = scalar owned_skills($repo, $target, $profile, 1);
+  my %brels = map { $_->[1] => 1 } @$blockers;
+  my @leg = grep { $_ ne '.gitconfig' && !$brels{$_} } list_legacy_config_links($target, $repo);
+  my $gi = "$target/.config/dotfiles/git.inc";
+  my $gi_ok = (-l $gi && link_points_to($gi, "$repo/home/common/.config/dotfiles/git.inc", 1) && -r $gi) ? 1 : 0;
+
+  print "B\0$_->[0]\0$_->[1]\0$_->[2]\0" for @$blockers;
+  print "C\0$lc\0$tc\0" . scalar(@$mc) . "\0" . ($mc->[0] // '') . "\0";
+  print "SC\0$sc\0";
+  print "S\0$ls\0$ts\0" . scalar(@$ms) . "\0" . ($ms->[0] // '') . "\0" . scalar(@SKILL_ROOTS) . "\0" . scalar(@$skills) . "\0";
+  print "SS\0$ss\0";
+  print "L\0" . scalar(@leg) . "\0" . ($leg[0] // '') . "\0";
+  print "GI\0$gi_ok\0";
+} elsif ($cmd eq 'migrate-scan') {
+  my ($matches, $conflicts) = scan_migrate($ARGV[1], $ARGV[2]);
+  print "M\0$_\0" for @$matches;
+  print "C\0$_\0" for @$conflicts;
+} elsif ($cmd eq 'check-backup-item') {
+  my ($repo, $target, $rel) = @ARGV;
+  print(defined(find_bad_ancestor($target, $rel)) ? 'bad_ancestor'
+      : defined(owner_pkg($repo, $target, $rel))  ? 'owned_link'
+      : (-d "$target/$rel" && !-l "$target/$rel") ? 'real_dir'
+      : (!-l "$target/$rel" && !-e "$target/$rel") ? 'missing' : 'ok', "\n");
+} else {
+  die "Unknown inspect command: $cmd\n";
+}

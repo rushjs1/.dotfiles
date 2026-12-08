@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Shared CLI helpers: physical paths, quoting, target flags, temp-dir ownership,
+# backup root check, checked inspector calls, fresh subcommand exec, and usage.
+
+resolve_dir_x() { (CDPATH= cd -- "$1" && pwd -P && printf x); }
+
+quote_shell_arg() {
+  local s="$1" q="'" esc="'\\''"
+  printf "'%s'" "${s//$q/$esc}"
+}
+
+is_alternate_target() {
+  local cur="$1" home_dir="${2:-$HOME}" home_phys=""
+  if [[ -n "$home_dir" && -d "$home_dir" ]]; then
+    home_phys="$(resolve_dir_x "$home_dir" 2>/dev/null || true)"
+    home_phys="${home_phys%$'\nx'}"
+  fi
+  [[ "$cur" != "$home_dir" && ( -z "$home_phys" || "$cur" != "$home_phys" ) ]]
+}
+
+format_target_flag() {
+  if is_alternate_target "$1" "${2:-$HOME}"; then
+    printf ' --target %s' "$(quote_shell_arg "$1")"
+  fi
+}
+
+require_existing_dir() {
+  if [[ ! -d "$1" ]]; then
+    print_err "${2:-Target} must be an existing directory: $1"
+    return 2
+  fi
+}
+
+check_backup_root_safe() {
+  local root_dir="$1/.dotfiles-backups"
+  if [[ -L "$root_dir" ]]; then
+    print_err "Refusing to write backups through symlinked directory: $root_dir"; return 1
+  elif [[ -e "$root_dir" && ! -d "$root_dir" ]]; then
+    print_err "Backup root exists and is not a directory: $root_dir"; return 1
+  fi
+}
+
+make_backup_dir() {
+  local target="$1" prefix="$2" dir
+  check_backup_root_safe "$target" || return 1
+  mkdir -p "$target/.dotfiles-backups"
+  dir="$(mktemp -d "$target/.dotfiles-backups/${prefix}-$(date +%Y%m%d-%H%M%S).XXXXXX")"
+  chmod 700 "$dir"
+  printf '%sx' "$dir"
+}
+
+# Process-owned temp directory so EXIT traps never reference local variables.
+_DOT_CMD_TMP=""
+_dot_cleanup_tmp() {
+  if [[ -n "${_DOT_CMD_TMP:-}" ]]; then rm -rf -- "$_DOT_CMD_TMP"; _DOT_CMD_TMP=""; fi
+}
+dot_mktemp_dir() {
+  _DOT_CMD_TMP="$(mktemp -d "${TMPDIR:-/tmp}/dot-${1:-tmp}.XXXXXX")"
+  trap '_dot_cleanup_tmp' EXIT
+}
+
+# Parse --target DIR / --target=DIR. Sets PARSE_SHIFT (0 if not matched) and TARGET_ARG.
+parse_target_opt() {
+  PARSE_SHIFT=0
+  case "$1" in
+    --target)
+      [[ $# -ge 2 ]] || { print_err "Missing directory for --target"; return 2; }
+      TARGET_ARG="$2"; PARSE_SHIFT=2 ;;
+    --target=*)
+      TARGET_ARG="${1#--target=}"; PARSE_SHIFT=1 ;;
+  esac
+}
+
+dot_inspect() {
+  local out="$1"; shift
+  if [[ "$out" == "-" ]]; then perl -- "$DOT_ROOT/lib/inspect.pl" "$@"
+  else perl -- "$DOT_ROOT/lib/inspect.pl" "$@" >"$out"; fi
+}
+
+run_sub_dot() { "${BASH:-bash}" "$DOT_ROOT/bin/dot" "$@"; }
+
+format_preflight_blocker() {
+  local kind="$1" rel="$2" detail="$3"
+  case "$kind" in
+    fatal_missing_pkg)   printf 'Missing package directory: %s\n' "$detail" ;;
+    fatal_duplicate)     printf 'Conflict: duplicate target path across selected packages: %s\n' "$rel" ;;
+    fatal_missing_skill) printf 'Missing canonical skill: %s\n' "$detail" ;;
+    legacy)              printf 'Conflict: legacy dotfiles symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
+    other_profile)       printf 'Conflict: target path belongs to another profile package (%s): %s\n' "$detail" "$target/$rel" ;;
+    parent_symlink)      printf 'Conflict: parent path is a symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
+    parent_file)         printf 'Conflict: parent path is not a directory: %s\n' "$target/$rel" ;;
+    conflict_symlink)    printf 'Conflict: symlink points elsewhere: %s -> %s\n' "$target/$rel" "$detail" ;;
+    conflict_dir)        printf 'Conflict: existing directory at target path: %s\n' "$target/$rel" ;;
+    conflict_file)       printf 'Conflict: existing target path: %s\n' "$target/$rel" ;;
+  esac
+}
+
+dot_usage() {
+  case "${1:-}" in
+    init)    printf '%s\n' 'Usage: dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]' ;;
+    update)  printf '%s\n' 'Usage: dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]' ;;
+    doctor)  printf '%s\n' 'Usage: dot doctor [personal|omarchy|client] [--target DIR]' ;;
+    stow|restow|unstow) printf '%s\n' 'Usage: dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
+    migrate) printf '%s\n' 'Usage: dot migrate [--apply] [--target DIR] [--from DIR]' ;;
+    export)  printf '%s\n' 'Usage: dot export DIR' ;;
+    *)
+      cat <<'EOF'
+Usage: dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]
+       dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]
+       dot doctor [personal|omarchy|client] [--target DIR]
+       dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]
+       dot migrate [--apply] [--target DIR] [--from DIR]
+       dot export DIR
+EOF
+      ;;
+  esac
+}
