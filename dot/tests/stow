@@ -149,7 +149,7 @@ ds_repo="$scratch/ds-repo"
 ds_target="$scratch/ds-target"
 mkdir -p "$ds_repo/dot/bin" "$ds_repo/dot/lib" "$ds_repo/home/common/.config/app" "$ds_repo/home/full" "$ds_target"
 cp "$dot" "$ds_repo/dot/bin/dot"
-cp "$repo_dir/dot/lib/path.sh" "$ds_repo/dot/lib/path.sh"
+cp "$repo_dir"/dot/lib/*.sh "$ds_repo/dot/lib/"
 chmod +x "$ds_repo/dot/bin/dot"
 printf 'ok\n' > "$ds_repo/home/common/.config/app/settings"
 printf 'junk\n' > "$ds_repo/home/common/.DS_Store"
@@ -280,7 +280,7 @@ mkdir -p \
   "$own_target" \
   "$scratch/shared-hop"
 cp "$dot" "$own_repo/dot/bin/dot"
-cp "$repo_dir/dot/lib/path.sh" "$own_repo/dot/lib/path.sh"
+cp "$repo_dir"/dot/lib/*.sh "$own_repo/dot/lib/"
 chmod +x "$own_repo/dot/bin/dot"
 printf 'old\n' > "$own_repo/home/common/.config/nvim/olddir/old.lua"
 printf 'herdr\n' > "$own_repo/home/common/.config/herdr/config.toml"
@@ -377,7 +377,7 @@ ren_repo="$scratch/ren-repo"
 ren_target="$scratch/ren-target"
 mkdir -p "$ren_repo/dot/bin" "$ren_repo/dot/lib" "$ren_repo/home/common/.config/example/nested" "$ren_repo/home/full" "$ren_target"
 cp "$dot" "$ren_repo/dot/bin/dot"
-cp "$repo_dir/dot/lib/path.sh" "$ren_repo/dot/lib/path.sh"
+cp "$repo_dir"/dot/lib/*.sh "$ren_repo/dot/lib/"
 chmod +x "$ren_repo/dot/bin/dot"
 printf 'x\n' > "$ren_repo/home/common/.config/example/settings"
 printf 'y\n' > "$ren_repo/home/common/.config/example/nested/settings"
@@ -396,7 +396,7 @@ f2d_repo="$scratch/f2d-repo"
 f2d_target="$scratch/f2d-target"
 mkdir -p "$f2d_repo/dot/bin" "$f2d_repo/dot/lib" "$f2d_repo/home/common/.config" "$f2d_repo/home/full" "$f2d_target"
 cp "$dot" "$f2d_repo/dot/bin/dot"
-cp "$repo_dir/dot/lib/path.sh" "$f2d_repo/dot/lib/path.sh"
+cp "$repo_dir"/dot/lib/*.sh "$f2d_repo/dot/lib/"
 chmod +x "$f2d_repo/dot/bin/dot"
 printf 'v1\n' > "$f2d_repo/home/common/.config/new-app"
 "$f2d_repo/dot/bin/dot" stow personal --target "$f2d_target"
@@ -441,7 +441,7 @@ mkdir -p \
   "$mig_target/.config/nvim/lua/john" \
   "$mig_target/.agents/skills/handoffs"
 cp "$dot" "$repo_dir/dot/bin/dot-migrate" "$mig_new_repo/dot/bin/"
-cp "$repo_dir/dot/lib/path.sh" "$mig_new_repo/dot/lib/path.sh"
+cp "$repo_dir"/dot/lib/*.sh "$mig_new_repo/dot/lib/"
 chmod +x "$mig_new_repo/dot/bin/dot" "$mig_new_repo/dot/bin/dot-migrate"
 printf 'init\n' > "$mig_new_repo/home/common/.config/nvim/init.lua"
 printf 'core\n' > "$mig_new_repo/home/common/.config/nvim/lua/john/core/init.lua"
@@ -604,7 +604,7 @@ mkdir -p \
   "$sk_repo/skills/beta" \
   "$sk_target"
 cp "$dot" "$sk_repo/dot/bin/dot"
-cp "$repo_dir/dot/lib/path.sh" "$sk_repo/dot/lib/path.sh"
+cp "$repo_dir"/dot/lib/*.sh "$sk_repo/dot/lib/"
 chmod +x "$sk_repo/dot/bin/dot"
 printf 'common\n' > "$sk_repo/home/common/.ideavimrc"
 printf 'full\n' > "$sk_repo/home/full/.zshrc"
@@ -989,3 +989,105 @@ fi
 "$copy_repo/dot/bin/dot" export "$export_repo" > /dev/null
 [[ -f "$export_repo/home/.agents/skills/handoffs/SKILL.md" && ! -e "$export_repo/home/.agents/skills/handoffs/.DS_Store" ]]
 printf 'Passed client export checks\n'
+
+# 13. Shared profile evidence, verified legacy detector, and structured preflight blockers.
+(
+  # shellcheck source=../lib/path.sh
+  source "$repo_dir/dot/lib/path.sh"
+  # shellcheck source=../lib/profile.sh
+  source "$repo_dir/dot/lib/profile.sh"
+
+  # quote_shell_arg round-trips spaces, single quotes, and newlines safely under Bash 3.2 and 5.x.
+  tricky="dir with 'quotes' and"$'\n'"newline"
+  quoted="$(quote_shell_arg "$tricky")"
+  eval "roundtrip=$quoted"
+  [[ "$roundtrip" == "$tricky" ]]
+
+  load_extra_roots
+
+  # Empty home and common-only/skills-only homes carry no profile evidence.
+  ev_empty="$scratch/ev-empty"
+  mkdir -p "$ev_empty/.agents/skills"
+  target="$ev_empty"
+  [[ "$(detect_installed_profile)" == "none" ]]
+  ln -s "$repo_dir/skills/handoffs" "$ev_empty/.agents/skills/handoffs"
+  [[ "$(detect_installed_profile)" == "none" ]]
+  # Current four-root skill links must NEVER be flagged by list_legacy_config_links_nul.
+  legacy_count=0
+  while IFS= read -r -d '' _; do legacy_count=$((legacy_count + 1)); done < <(list_legacy_config_links_nul "$repo_dir")
+  [[ $legacy_count -eq 0 ]]
+
+  # Manual bookmark into repo or link behind a foreign symlinked .config must not select a profile.
+  ev_book="$scratch/ev-bookmark"
+  ev_foreign_cfg="$scratch/ev-foreign-cfg"
+  mkdir -p "$ev_book" "$ev_foreign_cfg/omarchy"
+  ln -s "$repo_dir/home/full/.zshrc" "$ev_book/my-zsh-bookmark"
+  ln -s "$ev_foreign_cfg" "$ev_book/.config"
+  ln -s "../../../../home/omarchy/.config/omarchy/shell.json" "$ev_foreign_cfg/omarchy/shell.json"
+  target="$ev_book"
+  [[ "$(detect_installed_profile)" == "none" ]]
+
+  # Stowed personal -> full; stowed omarchy -> omarchy; stowed client -> client.
+  ev_per="$scratch/ev-personal"
+  ev_om="$scratch/ev-omarchy"
+  ev_cl="$scratch/ev-client"
+  mkdir -p "$ev_per" "$ev_om" "$ev_cl"
+  "$dot" stow personal --target "$ev_per"
+  "$dot" stow omarchy --target "$ev_om"
+  "$dot" stow client --target "$ev_cl"
+  target="$ev_per"; [[ "$(detect_installed_profile)" == "full" ]]
+  target="$ev_om"; [[ "$(detect_installed_profile)" == "omarchy" ]]
+  target="$ev_cl"; [[ "$(detect_installed_profile)" == "client" ]]
+
+  # Healthy stowed home has zero legacy config links.
+  target="$ev_om"
+  legacy_count=0
+  while IFS= read -r -d '' _; do legacy_count=$((legacy_count + 1)); done < <(list_legacy_config_links_nul "$repo_dir")
+  [[ $legacy_count -eq 0 ]]
+
+  # Mixed profile detection (including dangling relative client link alongside full).
+  ev_mix="$scratch/ev-mixed"
+  mkdir -p "$ev_mix"
+  "$dot" stow personal --target "$ev_mix"
+  rm -f "$ev_mix/.zshrc"
+  rel_client_zsh="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/client/.zshrc" "$ev_mix")"
+  ln -s "$rel_client_zsh" "$ev_mix/.zshrc"
+  target="$ev_mix"
+  [[ "$(detect_installed_profile)" == "mixed" ]]
+
+  # Structured preflight classifies legacy, other_profile, deduplicated parent_symlink, conflict_file, and conflict_dir.
+  pf_target="$scratch/pf-target"
+  pf_ext="$scratch/pf-ext"
+  mkdir -p "$pf_target/.config" "$pf_target/.claude/skills/handoffs" "$pf_ext"
+  ln -s "$repo_dir/.gitconfig" "$pf_target/.gitconfig"
+  ln -s "$repo_dir/.zshrc" "$pf_target/.zshrc"
+  ln -s "$pf_ext" "$pf_target/.config/nvim"
+  printf 'block\n' > "$pf_target/.ideavimrc"
+  rel_cl_ghostty="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/client/.config/ghostty/config" "$pf_target/.config/ghostty")"
+  mkdir -p "$pf_target/.config/ghostty"
+  ln -s "$rel_cl_ghostty" "$pf_target/.config/ghostty/config"
+
+  target="$pf_target"
+  profile="personal"
+  set_profile_packages "$profile"
+  load_selected_skills
+
+  legacy_hits=""
+  while IFS= read -r -d '' leg_rel; do
+    legacy_hits+="${leg_rel}|"
+  done < <(list_legacy_config_links_nul "$repo_dir")
+  [[ "$legacy_hits" == *".gitconfig|"* && "$legacy_hits" == *".zshrc|"* ]]
+
+  blocker_summary=""
+  nvim_anc_count=0
+  while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' detail; do
+    blocker_summary+="${kind}:${rel}|"
+    [[ "$kind:$rel" == "parent_symlink:.config/nvim" ]] && nvim_anc_count=$((nvim_anc_count + 1))
+  done < <(collect_preflight_blockers_nul 1)
+  [[ "$blocker_summary" == *"legacy:.zshrc|"* ]]
+  [[ "$blocker_summary" == *"other_profile:.config/ghostty/config|"* ]]
+  [[ "$blocker_summary" == *"conflict_file:.ideavimrc|"* ]]
+  [[ "$blocker_summary" == *"conflict_dir:.claude/skills/handoffs|"* ]]
+  [[ $nvim_anc_count -eq 1 ]]
+)
+printf 'Passed shared profile and preflight checks\n'

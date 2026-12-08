@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P && printf x)"
+case "${BASH_SOURCE[0]}" in
+  */*) script_dir_arg="${BASH_SOURCE[0]%/*}" ;;
+  *) script_dir_arg="." ;;
+esac
+[[ -n "$script_dir_arg" ]] || script_dir_arg="/"
+script_dir="$(CDPATH= cd -- "$script_dir_arg" && pwd -P && printf x)"
 script_dir="${script_dir%$'\nx'}"
 # shellcheck source=../lib/path.sh
 source "$script_dir/../lib/path.sh"
+# shellcheck source=../lib/profile.sh
+source "$script_dir/../lib/profile.sh"
 
 usage() {
   cat <<'EOF'
@@ -14,258 +21,14 @@ Usage: dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target 
 EOF
 }
 
-SKILL_ROOTS=(
-  .agents/skills
-  .claude/skills
-  .gemini/config/skills
-  .pi/agent/skills
-)
-
-# Derive non-.config managed roots (such as .local/share/fonts and macOS
-# Library/Application Support/Code/User) dynamically from home/*/.
-# Anything under .config is scanned directly without following directory symlinks.
-load_extra_roots() {
-  extra_roots=()
-  local roots_file
-  roots_file="$(mktemp "${TMPDIR:-/tmp}/dot-roots.XXXXXX")"
-  local pkg_dir src rel root
-
-  for pkg_dir in "$repo_dir"/home/*; do
-    [[ -d "$pkg_dir" ]] || continue
-    while IFS= read -r -d '' src; do
-      rel="${src#"$pkg_dir"/}"
-      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
-      [[ "$rel" == */* ]] || continue
-      [[ "$rel" == .config/* ]] && continue
-
-      case "$rel" in
-        .local/share/*/*)
-          root="${rel#.local/share/}"
-          root=".local/share/${root%%/*}"
-          ;;
-        "Library/Application Support/"*/*/*)
-          root="${rel#Library/Application Support/}"
-          local app="${root%%/*}"
-          local rest="${root#*/}"
-          root="Library/Application Support/$app/${rest%%/*}"
-          ;;
-        *)
-          root="${rel%%/*}"
-          ;;
-      esac
-
-      if ! grep -Fxq -- "$root" "$roots_file"; then
-        printf '%s\n' "$root" >> "$roots_file"
-      fi
-    done < <(find "$pkg_dir" \( -type f -o -type l \) -print0)
-  done
-
-  while IFS= read -r root; do
-    [[ -n "$root" ]] && extra_roots+=("$root")
-  done < "$roots_file"
-  rm -f -- "$roots_file"
-}
-
-# Return 0 if target/$rel_path is a relative Stow symlink owned by one of the
-# currently selected packages.
-is_owned_config_link() {
-  local rel_path="$1"
-  local full_path="$target/$rel_path"
-  [[ -L "$full_path" ]] || return 1
-
-  local pkg
-  for pkg in "${packages[@]}"; do
-    if link_points_to "$full_path" "$repo_dir/home/$pkg/$rel_path" 1; then
-      return 0
-    fi
-  done
-  return 1
-}
-
-# Return 0 if target/$rel_path is an owned config link whose source was deleted
-# or replaced by a directory (--no-folding only ever links non-directory leaves).
-is_stale_config_link() {
-  local rel_path="$1"
-  local full_path="$target/$rel_path"
-  is_owned_config_link "$rel_path" && { [[ ! -e "$full_path" ]] || [[ -d "$full_path" ]]; }
-}
-
-# Print NUL-delimited target-relative paths of owned config links.
-list_owned_config_links_nul() {
-  local only_stale="$1"
-  local entry rel root
-
-  while IFS= read -r -d '' entry; do
-    rel="${entry#"$target"/}"
-    if is_owned_config_link "$rel"; then
-      if [[ "$only_stale" == "0" ]] || [[ ! -e "$entry" ]] || [[ -d "$entry" ]]; then
-        printf '%s\0' "$rel"
-      fi
-    fi
-  done < <(find "$target" -maxdepth 1 -type l -print0 2>/dev/null)
-
-  if is_real_dir_path "$target" ".config"; then
-    while IFS= read -r -d '' entry; do
-      rel="${entry#"$target"/}"
-      if is_owned_config_link "$rel"; then
-        if [[ "$only_stale" == "0" ]] || [[ ! -e "$entry" ]] || [[ -d "$entry" ]]; then
-          printf '%s\0' "$rel"
-        fi
-      fi
-    done < <(find "$target/.config" -type l -print0 2>/dev/null)
-  fi
-
-  for root in "${extra_roots[@]+"${extra_roots[@]}"}"; do
-    local root_parent
-    root_parent="$(dirname -- "$root")"
-    if [[ "$root_parent" == "." ]] || is_real_dir_path "$target" "$root_parent"; then
-      if [[ -L "$target/$root" ]] && is_owned_config_link "$root"; then
-        if [[ "$only_stale" == "0" ]] || [[ ! -e "$target/$root" ]] || [[ -d "$target/$root" ]]; then
-          printf '%s\0' "$root"
-        fi
-        continue
-      fi
-    fi
-    is_real_dir_path "$target" "$root" || continue
-    while IFS= read -r -d '' entry; do
-      rel="${entry#"$target"/}"
-      if is_owned_config_link "$rel"; then
-        if [[ "$only_stale" == "0" ]] || [[ ! -e "$entry" ]] || [[ -d "$entry" ]]; then
-          printf '%s\0' "$rel"
-        fi
-      fi
-    done < <(find "$target/$root" -type l -print0 2>/dev/null)
-  done
-}
-
-# Validate all desired config targets before mutating anything.
-preflight_configs() {
+run_preflight() {
   local allow_dangling_owned="$1"
   local conflicts=0
-  local seen_file
-  seen_file="$(mktemp "${TMPDIR:-/tmp}/dot-seen.XXXXXX")"
-  local pkg pkg_root src rel dest expected bad_anc
-
-  for pkg in "${packages[@]}"; do
-    pkg_root="$repo_dir/home/$pkg"
-    [[ -d "$pkg_root" ]] || {
-      printf 'Missing package directory: %s\n' "$pkg_root" >&2
-      rm -f -- "$seen_file"
-      return 1
-    }
-
-    while IFS= read -r -d '' src; do
-      rel="${src#"$pkg_root"/}"
-      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
-
-      if grep -Fxq -- "$rel" "$seen_file"; then
-        printf 'Conflict: duplicate target path across selected packages: %s\n' "$rel" >&2
-        conflicts=1
-        continue
-      fi
-      printf '%s\n' "$rel" >> "$seen_file"
-
-      if bad_anc="$(find_bad_ancestor "$target" "$rel")"; then
-        if [[ "$allow_dangling_owned" == "1" ]] && is_stale_config_link "$bad_anc"; then
-          # Restow will prune this stale owned symlink before creating the new directory.
-          continue
-        fi
-        if [[ -L "$target/$bad_anc" ]]; then
-          printf 'Conflict: parent path is a symlink: %s -> %s\n' "$target/$bad_anc" "$(readlink "$target/$bad_anc")" >&2
-        else
-          printf 'Conflict: parent path is not a directory: %s\n' "$target/$bad_anc" >&2
-        fi
-        conflicts=1
-        continue
-      fi
-
-      dest="$target/$rel"
-      expected="$repo_dir/home/$pkg/$rel"
-      if [[ -L "$dest" ]]; then
-        if ! link_points_to "$dest" "$expected" 1; then
-          if [[ "$allow_dangling_owned" == "1" ]] && is_stale_config_link "$rel"; then
-            continue
-          fi
-          printf 'Conflict: symlink points elsewhere: %s -> %s\n' "$dest" "$(readlink "$dest")" >&2
-          conflicts=1
-        fi
-      elif [[ -e "$dest" ]]; then
-        printf 'Conflict: existing target path: %s\n' "$dest" >&2
-        conflicts=1
-      fi
-    done < <(find "$pkg_root" \( -type f -o -type l \) -print0)
-  done
-
-  rm -f -- "$seen_file"
-  return "$conflicts"
-}
-
-load_selected_skills() {
-  selected_skills=()
-  if [[ "$profile" == "client" ]]; then
-    selected_skills=(handoffs incremental-commits simplification)
-    return 0
-  fi
-
-  local skill_file skill_dir
-  for skill_file in "$repo_dir"/skills/*/SKILL.md; do
-    [[ -f "$skill_file" ]] || continue
-    skill_dir="$(dirname -- "$skill_file")"
-    selected_skills+=("$(basename -- "$skill_dir")")
-  done
-}
-
-is_selected_skill() {
-  local needle="$1"
-  local item
-  for item in "${selected_skills[@]+"${selected_skills[@]}"}"; do
-    [[ "$item" == "$needle" ]] && return 0
-  done
-  return 1
-}
-
-is_owned_skill_link() {
-  local root="$1"
-  local name="$2"
-  link_points_to "$target/$root/$name" "$repo_dir/skills/$name" 0
-}
-
-preflight_skills() {
-  local conflicts=0
-  local root name dest expected bad_anc
-
-  for root in "${SKILL_ROOTS[@]}"; do
-    if bad_anc="$(find_bad_ancestor "$target" "$root/placeholder")"; then
-      if [[ -L "$target/$bad_anc" ]]; then
-        printf 'Conflict: skill parent path is a symlink: %s -> %s\n' "$target/$bad_anc" "$(readlink "$target/$bad_anc")" >&2
-      else
-        printf 'Conflict: skill parent path is not a directory: %s\n' "$target/$bad_anc" >&2
-      fi
-      conflicts=1
-      continue
-    fi
-
-    for name in "${selected_skills[@]+"${selected_skills[@]}"}"; do
-      expected="$repo_dir/skills/$name"
-      if [[ ! -f "$expected/SKILL.md" ]]; then
-        printf 'Missing canonical skill: %s/SKILL.md\n' "$expected" >&2
-        conflicts=1
-        continue
-      fi
-
-      dest="$target/$root/$name"
-      if [[ -L "$dest" ]]; then
-        if ! link_points_to "$dest" "$expected" 0; then
-          printf 'Conflict: skill symlink points elsewhere: %s -> %s\n' "$dest" "$(readlink "$dest")" >&2
-          conflicts=1
-        fi
-      elif [[ -e "$dest" ]]; then
-        printf 'Conflict: existing skill path: %s\n' "$dest" >&2
-        conflicts=1
-      fi
-    done
-  done
-
+  local kind rel detail
+  while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' detail; do
+    format_preflight_blocker "$kind" "$rel" "$detail" >&2
+    conflicts=1
+  done < <(collect_preflight_blockers_nul "$allow_dangling_owned")
   return "$conflicts"
 }
 
@@ -402,16 +165,7 @@ fi
 
 profile="$1"
 shift
-
-case "$profile" in
-  personal) packages=(common full) ;;
-  omarchy) packages=(common full omarchy) ;;
-  client) packages=(common client) ;;
-  *)
-    printf 'Unknown profile: %s\n' "$profile" >&2
-    exit 2
-    ;;
-esac
+set_profile_packages "$profile"
 
 dry_run=0
 target_arg="$HOME"
@@ -461,10 +215,7 @@ case "$command_name" in
       printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
       exit 1
     }
-    preflight_failed=0
-    preflight_configs 0 || preflight_failed=1
-    preflight_skills || preflight_failed=1
-    ((preflight_failed == 0)) || exit 1
+    run_preflight 0 || exit 1
     run_stow_create
     apply_skills
     ;;
@@ -473,10 +224,7 @@ case "$command_name" in
       printf 'GNU Stow is required. Install stow with Homebrew or Omarchy.\n' >&2
       exit 1
     }
-    preflight_failed=0
-    preflight_configs 1 || preflight_failed=1
-    preflight_skills || preflight_failed=1
-    ((preflight_failed == 0)) || exit 1
+    run_preflight 1 || exit 1
     pruned_any=0
     while IFS= read -r -d '' stale_rel; do
       pruned_any=1
