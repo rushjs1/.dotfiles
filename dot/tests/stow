@@ -1306,6 +1306,42 @@ HOME="$exp_nest_home" PATH="$export_nobrew_bin" "$exp_nest_repo/install.sh" --sk
 [[ -f "$exp_nest_home/.agents/skills/handoffs/note.txt" ]] || exit 1
 [[ ! -L "$exp_nest_home/Library/Application Support/Code/User" ]] || exit 1
 
+# Checkout inside ~/.config/checkout reruns cleanly with zero conflicts and zero backups.
+exp_cfgco_home="$scratch/export-cfgco-home"
+mkdir -p "$exp_cfgco_home/.config"
+cp -RP "$export_repo" "$exp_cfgco_home/.config/checkout"
+HOME="$exp_cfgco_home" PATH="$export_nobrew_bin" "$exp_cfgco_home/.config/checkout/install.sh" --skip-packages >/dev/null
+HOME="$exp_cfgco_home" PATH="$export_nobrew_bin" "$exp_cfgco_home/.config/checkout/install.sh" --backup-conflicts --skip-packages >/dev/null
+[[ ! -d "$exp_cfgco_home/.dotfiles-backups" ]] || exit 1
+
+# Unrelated symlinks under .config/unmanaged pointing to mode-000 dir or self-loop must NOT block install.
+exp_unrel_home="$scratch/export-unrel-sym"
+exp_unrel_lock="$scratch/export-unrel-lock"
+mkdir -p "$exp_unrel_home/.config/unmanaged" "$exp_unrel_lock"
+ln -s "$exp_unrel_lock/secret" "$exp_unrel_home/.config/unmanaged/locked-link"
+ln -s "self-loop" "$exp_unrel_home/.config/unmanaged/self-loop"
+chmod 000 "$exp_unrel_lock"
+HOME="$exp_unrel_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --dry-run --skip-packages >/dev/null || { chmod 700 "$exp_unrel_lock"; exit 1; }
+HOME="$exp_unrel_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --skip-packages >/dev/null || { chmod 700 "$exp_unrel_lock"; exit 1; }
+chmod 700 "$exp_unrel_lock"
+[[ -L "$exp_unrel_home/.config/unmanaged/locked-link" && -L "$exp_unrel_home/.config/unmanaged/self-loop" ]] || exit 1
+
+# Folded Library/Preferences and Library/Preferences/ByHost/*.plist prune cleanly after removal.
+exp_pref_repo="$scratch/export-pref-repo"
+cp -RP "$export_repo" "$exp_pref_repo"
+mkdir -p "$exp_pref_repo/home/Library/Preferences/ByHost"
+printf 'bh\n' > "$exp_pref_repo/home/Library/Preferences/ByHost/app.plist"
+exp_pref_home1="$scratch/export-pref-folded"
+exp_pref_home2="$scratch/export-pref-byhost"
+mkdir -p "$exp_pref_home1" "$exp_pref_home2/Library/Preferences/ByHost"
+HOME="$exp_pref_home1" PATH="$export_nobrew_bin" "$exp_pref_repo/install.sh" --skip-packages >/dev/null
+HOME="$exp_pref_home2" PATH="$export_nobrew_bin" "$exp_pref_repo/install.sh" --skip-packages >/dev/null
+[[ -L "$exp_pref_home1/Library/Preferences" && -L "$exp_pref_home2/Library/Preferences/ByHost/app.plist" ]] || exit 1
+rm -rf "$exp_pref_repo/home/Library/Preferences"
+HOME="$exp_pref_home1" PATH="$export_nobrew_bin" "$exp_pref_repo/install.sh" --skip-packages >/dev/null
+HOME="$exp_pref_home2" PATH="$export_nobrew_bin" "$exp_pref_repo/install.sh" --skip-packages >/dev/null
+[[ ! -L "$exp_pref_home1/Library/Preferences" && ! -L "$exp_pref_home2/Library/Preferences/ByHost/app.plist" ]] || exit 1
+
 printf 'Passed client export checks\n'
 
 # 13. Shared profile evidence, verified legacy detector, structured preflight blockers, and symlink aliases.
@@ -1945,6 +1981,61 @@ if "$dot" restow client --backup-conflicts --target "$adv_fifo_rs" >/dev/null 2>
   printf 'Expected FIFO at .ideavimrc to be refused by restow --backup-conflicts.\n' >&2; exit 1
 fi
 [[ -p "$adv_fifo_rs/.ideavimrc" && ! -d "$adv_fifo_rs/.dotfiles-backups" ]] || exit 1
+
+# Checkout inside ~/.config/checkout reruns cleanly with zero conflicts and zero backups.
+adv_cfgco_home="$scratch/adv-cfgco-home"
+mkdir -p "$adv_cfgco_home/.config/checkout"
+cp -RP "$repo_dir/dot" "$repo_dir/home" "$repo_dir/skills" "$adv_cfgco_home/.config/checkout/"
+"$adv_cfgco_home/.config/checkout/dot/bin/dot" stow client --target "$adv_cfgco_home" >/dev/null
+"$adv_cfgco_home/.config/checkout/dot/bin/dot" restow client --backup-conflicts --target "$adv_cfgco_home" >/dev/null
+[[ ! -d "$adv_cfgco_home/.dotfiles-backups" ]] || exit 1
+
+# Leading ./ on a full-profile .zshrc link still triggers other-profile refusal on restow client --backup-conflicts.
+adv_dotslash_home="$scratch/adv-dotslash-other"
+mkdir -p "$adv_dotslash_home/.dotfiles"
+cp -RP "$repo_dir/dot" "$repo_dir/home" "$repo_dir/skills" "$adv_dotslash_home/.dotfiles/"
+ln -s './.dotfiles/home/full/.zshrc' "$adv_dotslash_home/.zshrc"
+if "$adv_dotslash_home/.dotfiles/dot/bin/dot" restow client --backup-conflicts --target "$adv_dotslash_home" >/dev/null 2>&1; then
+  printf 'Expected ./-prefixed full-profile .zshrc to block restow client --backup-conflicts.\n' >&2; exit 1
+fi
+[[ "$(readlink "$adv_dotslash_home/.zshrc")" == './.dotfiles/home/full/.zshrc' && ! -d "$adv_dotslash_home/.dotfiles-backups" ]] || exit 1
+
+# Mode-0400 .config subdir (opendir ok, lstat EACCES) must mark profile scan incomplete and preserve live api skill.
+adv_0400_home="$scratch/adv-0400-mix"
+mkdir -p "$adv_0400_home/.config/ghostty" "$adv_0400_home/.agents/skills"
+"$dot" stow client --target "$adv_0400_home"
+rm -f "$adv_0400_home/.config/ghostty/config"
+ln -s "$rel_full_gh" "$adv_0400_home/.config/ghostty/config"
+ln -s "$repo_dir/skills/api" "$adv_0400_home/.agents/skills/api"
+chmod 0400 "$adv_0400_home/.config/ghostty"
+"$dot" restow client --target "$adv_0400_home" >/dev/null 2>&1 || true
+chmod 700 "$adv_0400_home/.config/ghostty"
+[[ -L "$adv_0400_home/.agents/skills/api" ]] || exit 1
+
+# dot init catches EACCES on canonical skill dir behind an existing skill link BEFORE moving any backup.
+adv_init_ea_repo="$scratch/adv-init-ea-repo"
+adv_init_ea_home="$scratch/adv-init-ea-home"
+copy_dot_runtime "$repo_dir" "$adv_init_ea_repo"
+mkdir -p "$adv_init_ea_repo/home/common" "$adv_init_ea_repo/home/client" "$adv_init_ea_repo/skills/handoffs" "$adv_init_ea_repo/skills/incremental-commits" "$adv_init_ea_repo/skills/simplification" "$adv_init_ea_repo/skills/api"
+mkdir -p "$adv_init_ea_home/.agents/skills/handoffs"
+printf 'c\n' > "$adv_init_ea_repo/home/common/.ideavimrc"
+printf 'z\n' > "$adv_init_ea_repo/home/client/.zshrc"
+for s in handoffs incremental-commits simplification api; do
+  printf '# %s\n' "$s" > "$adv_init_ea_repo/skills/$s/SKILL.md"
+done
+printf '# local handoffs\n' > "$adv_init_ea_home/.agents/skills/handoffs/SKILL.md"
+ln -s "$adv_init_ea_repo/skills/api" "$adv_init_ea_home/.agents/skills/api"
+chmod 000 "$adv_init_ea_repo/skills/api"
+if HOME="$adv_init_ea_home" PATH="$init_stubs:$PATH" "$adv_init_ea_repo/dot/bin/dot" init client --backup-conflicts --skip-packages --skip-git --dry-run >/dev/null 2>&1; then
+  chmod 700 "$adv_init_ea_repo/skills/api"
+  printf 'Expected dot init --dry-run to fail when canonical skill dir is mode 000.\n' >&2; exit 1
+fi
+if HOME="$adv_init_ea_home" PATH="$init_stubs:$PATH" "$adv_init_ea_repo/dot/bin/dot" init client --backup-conflicts --skip-packages --skip-git >/dev/null 2>&1; then
+  chmod 700 "$adv_init_ea_repo/skills/api"
+  printf 'Expected dot init to fail before moving handoffs when canonical skill dir is mode 000.\n' >&2; exit 1
+fi
+chmod 700 "$adv_init_ea_repo/skills/api"
+[[ -f "$adv_init_ea_home/.agents/skills/handoffs/SKILL.md" && ! -d "$adv_init_ea_home/.dotfiles-backups" ]] || exit 1
 
 # 15e. Partial brew bundle failure links settings when stow exists, skips NVM/Valet, and exits 1.
 in_part_stubs="$scratch/init-partial-stubs"

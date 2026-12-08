@@ -93,12 +93,26 @@ sub link_points_to {
   my ($link, $expected, $require_rel) = @_;
   my $dest = readlink($link);
   return 0 unless defined $dest;
-  if ($require_rel) {
-    return 0 if $dest =~ m{^/};
-    return 0 unless $dest eq File::Spec->abs2rel($expected, dirname($link));
-  }
+  return 0 if $require_rel && $dest =~ m{^/};
   my $parts = _lexical_parts(($dest =~ m{^/}) ? $dest : dirname($link) . "/$dest", 1);
   return (defined $parts && ('/' . join('/', @$parts)) eq $expected) ? 1 : 0;
+}
+
+sub stow_expected_rel {
+  my ($stow_dir, $target, $rel, $pkg_rel) = @_;
+  my $rel_stow = File::Spec->abs2rel($stow_dir, $target);
+  my $depth = ($rel =~ tr{/}{/});
+  my $prefix = ('../' x $depth);
+  return ($rel_stow eq '.') ? "$prefix$pkg_rel" : "$prefix$rel_stow/$pkg_rel";
+}
+
+sub is_stow_canonical_link {
+  my ($repo, $target, $rel) = @_;
+  my $link = "$target/$rel";
+  my $dest = readlink($link);
+  return 0 unless defined $dest;
+  return 0 unless $dest eq stow_expected_rel($repo, $target, $rel, "home/$rel");
+  return link_points_to($link, "$repo/home/$rel", 1);
 }
 
 sub _lstat_ok {
@@ -192,8 +206,13 @@ sub walk_symlinks {
     for my $name (@entries) {
       my $rel = $cur eq '' ? $name : "$cur/$name";
       my $full = "$base/$rel";
-      if (-l $full) { $cb->($rel, $full); }
-      elsif (-d $full && (!defined($max_depth) || $depth + 1 < $max_depth)) {
+      if (!lstat($full)) {
+        next if $!{ENOENT} || $!{ENOTDIR};
+        die "Cannot inspect $full: $!\n" if $strict || $depth == 0;
+        next;
+      }
+      if (-l _) { $cb->($rel, $full); }
+      elsif (-d _ && (!defined($max_depth) || $depth + 1 < $max_depth)) {
         push @stack, [$rel, $depth + 1];
       }
     }
@@ -201,10 +220,11 @@ sub walk_symlinks {
 }
 
 sub is_owned_folded_ancestor {
-  my ($pkg, $target, $bad) = @_;
+  my ($repo, $target, $bad) = @_;
+  my $pkg = "$repo/home";
   return 0 if $SHARED_CONTAINERS{$bad} || $SKILL_ANCESTORS{$bad};
   return (-l "$target/$bad" && -d "$pkg/$bad" && !-l "$pkg/$bad"
-    && link_points_to("$target/$bad", "$pkg/$bad", 1)) ? 1 : 0;
+    && is_stow_canonical_link($repo, $target, $bad)) ? 1 : 0;
 }
 
 my $cmd = shift @ARGV // die "Missing inspect command\n";
@@ -229,7 +249,7 @@ if ($cmd eq 'preflight') {
 
   for my $rel (@$configs) {
     if (defined(my $bad = find_bad_ancestor($target, $rel))) {
-      next if is_owned_folded_ancestor($pkg, $target, $bad) || $anc_seen{$bad}++;
+      next if is_owned_folded_ancestor($repo, $target, $bad) || $anc_seen{$bad}++;
       my $sym_kind  = $SHARED_CONTAINERS{$bad} ? 'shared_parent_symlink' : 'parent_symlink';
       my $file_kind = $SHARED_CONTAINERS{$bad} ? 'shared_parent_file'    : 'parent_file';
       if (-l "$target/$bad") {
@@ -244,7 +264,7 @@ if ($cmd eq 'preflight') {
     my $dest = "$target/$rel";
     if (!_lstat_ok($dest)) { next; }
     elsif (-l _) {
-      next if link_points_to($dest, "$pkg/$rel", 1);
+      next if is_stow_canonical_link($repo, $target, $rel);
       push @blockers, ['conflict_symlink', $rel, readlink($dest)];
     } elsif (-d _) {
       push @blockers, ['conflict_dir', $rel, 'existing directory'];
@@ -262,7 +282,7 @@ if ($cmd eq 'preflight') {
     my $dest = "$target/$rel";
     if (!_lstat_ok($dest)) { next; }
     elsif (-l _) {
-      next if link_points_to($dest, "$pkg/$rel", 1);
+      next if is_stow_canonical_link($repo, $target, $rel);
       push @blockers, ['conflict_symlink', $rel, readlink($dest)];
     } elsif (-d _) {
       push @blockers, ['conflict_skill_dir', $rel, 'existing skill directory'];
@@ -280,7 +300,7 @@ if ($cmd eq 'preflight') {
   if ($SHARED_CONTAINERS{$rel} || $SKILL_ANCESTORS{$rel}) { print "disallowed_kind\n"; }
   elsif (defined(find_bad_ancestor($target, $rel)))       { print "bad_ancestor\n"; }
   elsif (!_lstat_ok("$target/$rel"))                      { print "missing\n"; }
-  elsif (-l "$target/$rel" && link_points_to("$target/$rel", "$pkg/$rel", 1)) { print "owned_link\n"; }
+  elsif (-l "$target/$rel" && is_stow_canonical_link($repo, $target, $rel)) { print "owned_link\n"; }
   elsif ($kind eq 'conflict_skill_dir') {
     my ($root, $name) = parse_skill_rel($rel);
     my $ok = defined($name) && (-e "$pkg/$rel" || -l "$pkg/$rel") && -d "$target/$rel" && !-l "$target/$rel";
@@ -309,12 +329,16 @@ if ($cmd eq 'preflight') {
   }
   my $is_stale_link = sub {
     my ($rel, $full) = @_;
-    return 0 unless -l $full && !_stat_exists($full);
-    return 1 if link_points_to($full, "$pkg/$rel", 1);
-    my ($root, $name) = parse_skill_rel($rel);
-    return 1 if defined($root) && $root eq '.claude/skills'
-      && link_points_to($full, "$pkg/.agents/skills/$name", 1);
-    return 0;
+    return 0 unless -l $full;
+    # Check checkout ownership FIRST so unrelated symlinks (mode-000 targets, ELOOP) are never stat'd.
+    my $owned = link_points_to($full, "$pkg/$rel", 1);
+    if (!$owned) {
+      my ($root, $name) = parse_skill_rel($rel);
+      $owned = 1 if defined($root) && $root eq '.claude/skills'
+        && link_points_to($full, "$pkg/.agents/skills/$name", 1);
+    }
+    return 0 unless $owned;
+    return _stat_exists($full) ? 0 : 1;
   };
   my $add = sub {
     my ($rel, $full) = @_;
@@ -330,7 +354,10 @@ if ($cmd eq 'preflight') {
     if is_real_dir_path($target, 'Library/Application Support/Code');
   walk_symlinks($target, 'Library/Application Support/Code/User', undef, $add, 1)
     if is_real_dir_path($target, 'Library/Application Support/Code/User');
-  walk_symlinks($target, 'Library/Preferences', 1, $add, 0)
+  if (is_real_dir_path($target, 'Library') && _lstat_ok("$target/Library/Preferences") && -l _) {
+    $add->('Library/Preferences', "$target/Library/Preferences");
+  }
+  walk_symlinks($target, 'Library/Preferences', 2, $add, 0)
     if is_real_dir_path($target, 'Library/Preferences');
   walk_symlinks($target, '.local/share', 1, $add, 0)
     if is_real_dir_path($target, '.local/share');
@@ -360,11 +387,11 @@ if ($cmd eq 'preflight') {
   my ($configs, $skills) = walk_package($pkg);
   for my $rel (@$configs) {
     my $bad = find_bad_ancestor($target, $rel);
-    next if defined($bad) && is_owned_folded_ancestor($pkg, $target, $bad);
-    print "LINK: $rel => $pkg/$rel\n" unless link_points_to("$target/$rel", "$pkg/$rel", 1);
+    next if defined($bad) && is_owned_folded_ancestor($repo, $target, $bad);
+    print "LINK: $rel => $pkg/$rel\n" unless is_stow_canonical_link($repo, $target, $rel);
   }
   for my $rel (@$skills) {
-    print "LINK: $rel => $pkg/$rel\n" unless link_points_to("$target/$rel", "$pkg/$rel", 1);
+    print "LINK: $rel => $pkg/$rel\n" unless is_stow_canonical_link($repo, $target, $rel);
   }
 } else {
   die "Unknown inspect command: $cmd\n";

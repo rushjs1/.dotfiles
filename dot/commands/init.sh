@@ -71,6 +71,12 @@ cmd_init() {
   if [[ ${#legacy_links[@]} -gt 0 ]]; then print_err "Legacy dotfiles symlinks block initialization. Run dot/bin/dot migrate --apply$target_flag first."; return 1; fi
   if [[ ${#manual_msgs[@]} -gt 0 ]]; then for msg in "${manual_msgs[@]}"; do print_err "$msg"; done; print_err "Blocking directories or shared parent paths above require manual review (not backed up automatically)."; return 1; fi
 
+  # Verify stale-link scan readability BEFORE prompts, packages, or any backup moves.
+  local init_verified_client
+  init_verified_client="$(dot_inspect - verified-client "$repo_dir" "$target")" || return 1
+  dot_inspect "$cmd_tmp/pruned_cfg" remove-owned "$repo_dir" "$target" "$profile" cfg 1 1 "$init_verified_client" || return 1
+  dot_inspect "$cmd_tmp/pruned_sk" remove-owned "$repo_dir" "$target" "$profile" skills 1 1 "$init_verified_client" || return 1
+
   if [[ ${#backup_rels[@]} -gt 0 ]]; then
     if ((dry_run && backup_conflicts)); then
       check_backup_root_safe "$target" || return 1

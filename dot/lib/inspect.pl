@@ -66,18 +66,32 @@ sub _lexical_parts {
 
 sub normalize_abs_path { '/' . join('/', @{ _lexical_parts($_[0], 0) }) }
 
-# Exact ownership check: never collapses '..' across a symlink component.
-# When $require_rel is true, also requires GNU Stow's canonical relative spelling.
+# Exact lexical ownership check: never collapses '..' across a symlink component.
 sub link_points_to {
   my ($link, $expected, $require_rel) = @_;
   my $dest = readlink($link);
   return 0 unless defined $dest;
-  if ($require_rel) {
-    return 0 if $dest =~ m{^/};
-    return 0 unless $dest eq File::Spec->abs2rel($expected, dirname($link));
-  }
+  return 0 if $require_rel && $dest =~ m{^/};
   my $parts = _lexical_parts(($dest =~ m{^/}) ? $dest : dirname($link) . "/$dest", 1);
   return (defined $parts && ('/' . join('/', @$parts)) eq $expected) ? 1 : 0;
+}
+
+# Exact relative link string GNU Stow creates from $target/$rel to $stow_dir/$pkg_rel.
+sub stow_expected_rel {
+  my ($stow_dir, $target, $rel, $pkg_rel) = @_;
+  my $rel_stow = File::Spec->abs2rel($stow_dir, $target);
+  my $depth = ($rel =~ tr{/}{/});
+  my $prefix = ('../' x $depth);
+  return ($rel_stow eq '.') ? "$prefix$pkg_rel" : "$prefix$rel_stow/$pkg_rel";
+}
+
+sub is_stow_canonical_link {
+  my ($repo, $target, $pkg, $rel) = @_;
+  my $link = "$target/$rel";
+  my $dest = readlink($link);
+  return 0 unless defined $dest;
+  return 0 unless $dest eq stow_expected_rel("$repo/home", $target, $rel, "$pkg/$rel");
+  return link_points_to($link, "$repo/home/$pkg/$rel", 1);
 }
 
 sub _lstat_ok {
@@ -158,8 +172,14 @@ sub walk_symlinks {
     for my $name (@entries) {
       my $rel = $cur eq '' ? $name : "$cur/$name";
       my $full = "$base/$rel";
-      if (-l $full) { $cb->($rel, $full); }
-      elsif (-d $full && (!defined($max_depth) || $depth + 1 < $max_depth)) {
+      if (!lstat($full)) {
+        next if $!{ENOENT} || $!{ENOTDIR};
+        die "Cannot inspect $full: $!\n" if $strict || $depth == 0;
+        $$incomplete_ref = 1 if defined $incomplete_ref;
+        next;
+      }
+      if (-l _) { $cb->($rel, $full); }
+      elsif (-d _ && (!defined($max_depth) || $depth + 1 < $max_depth)) {
         push @stack, [$rel, $depth + 1];
       }
     }
@@ -370,10 +390,10 @@ sub is_stale {
 }
 
 sub classify_link {
-  my ($repo, $target, $rel, $kind, $check_other) = @_;
+  my ($repo, $target, $rel, $kind, $check_other, $pkg_set) = @_;
   return ['legacy', $rel, readlink("$target/$rel")] if is_legacy_config_link($target, $rel, $repo);
   if ($check_other && defined(my $op = owner_pkg($repo, $target, $rel))) {
-    return ['other_profile', $rel, $op];
+    return ['other_profile', $rel, $op] unless defined($pkg_set) && $pkg_set->{$op};
   }
   return [$kind, $rel, readlink("$target/$rel")];
 }
@@ -397,7 +417,7 @@ sub collect_inventory {
         my $sym_kind  = $SHARED_CONTAINERS{$bad} ? 'shared_parent_symlink' : 'parent_symlink';
         my $file_kind = $SHARED_CONTAINERS{$bad} ? 'shared_parent_file'    : 'parent_file';
         if (-l "$target/$bad") {
-          push @blockers, classify_link($repo, $target, $bad, $sym_kind, 1);
+          push @blockers, classify_link($repo, $target, $bad, $sym_kind, 1, \%pkg_set);
         } elsif (-f "$target/$bad") {
           push @blockers, [$file_kind, $bad, 'not a directory'];
         } else {
@@ -408,9 +428,9 @@ sub collect_inventory {
       my ($dest, $exp) = ("$target/$rel", "$repo/home/$pkg/$rel");
       if (!_lstat_ok($dest)) { push @miss_cfg, $rel; }
       elsif (-l _) {
-        if (link_points_to($dest, $exp, 1)) { $lnk_cfg++; }
+        if (is_stow_canonical_link($repo, $target, $pkg, $rel)) { $lnk_cfg++; }
         elsif (!($allow_dangling && is_stale($repo, $target, $rel, \%pkg_set))) {
-          push @blockers, classify_link($repo, $target, $rel, 'conflict_symlink', 1);
+          push @blockers, classify_link($repo, $target, $rel, 'conflict_symlink', 1, \%pkg_set);
         }
       } elsif (-d _) { push @blockers, ['conflict_dir',     $rel, 'existing directory']; }
       elsif (-f _)   { push @blockers, ['conflict_file',    $rel, 'existing file']; }
@@ -530,7 +550,7 @@ elsif ($cmd eq 'profile') {
   for my $pkg (@{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" }) {
     for my $rel (walk_files("$repo/home/$pkg")) {
       my $exp = "$repo/home/$pkg/$rel";
-      print "LINK: $rel => $exp\n" unless link_points_to("$target/$rel", $exp, 1);
+      print "LINK: $rel => $exp\n" unless is_stow_canonical_link($repo, $target, $pkg, $rel);
     }
   }
   for my $root (@SKILL_ROOTS) {
@@ -564,10 +584,13 @@ elsif ($cmd eq 'profile') {
 } elsif ($cmd eq 'check-backup-item') {
   my ($repo, $target, $profile, $kind, $rel) = @ARGV;
   die "Usage: check-backup-item REPO TARGET PROFILE KIND REL\n" unless defined $rel;
+  my %pkg_set = map { $_ => 1 } @{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" };
+  my $op = owner_pkg($repo, $target, $rel);
+  my $is_owned_cfg = defined($op) && (!$pkg_set{$op} || is_stow_canonical_link($repo, $target, $op, $rel));
   if ($SHARED_CONTAINERS{$rel} || $SKILL_ANCESTORS{$rel}) { print "disallowed_kind\n"; }
   elsif (defined(find_bad_ancestor($target, $rel)))       { print "bad_ancestor\n"; }
   elsif (!_lstat_ok("$target/$rel"))                      { print "missing\n"; }
-  elsif (defined(owner_pkg($repo, $target, $rel)))        { print "owned_link\n"; }
+  elsif ($is_owned_cfg)                                   { print "owned_link\n"; }
   elsif (is_legacy_config_link($target, $rel, $repo))     { print "legacy_link\n"; }
   elsif (is_owned_skill_link($repo, $target, $rel))       { print "owned_link\n"; }
   elsif ($kind eq 'conflict_skill_dir') {
