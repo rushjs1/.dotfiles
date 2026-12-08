@@ -1,0 +1,620 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${BASH_SOURCE[0]}" in
+  */*) script_dir_arg="${BASH_SOURCE[0]%/*}" ;;
+  *) script_dir_arg="." ;;
+esac
+[[ -n "$script_dir_arg" ]] || script_dir_arg="/"
+script_dir="$(CDPATH= cd -- "$script_dir_arg" && pwd -P && printf x)"
+script_dir="${script_dir%$'\nx'}"
+# shellcheck source=../lib/path.sh
+source "$script_dir/../lib/path.sh"
+# shellcheck source=../lib/profile.sh
+source "$script_dir/../lib/profile.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]
+EOF
+}
+
+explicit_profile=""
+backup_conflicts=0
+skip_packages=0
+skip_git=0
+with_valet=0
+dry_run=0
+target_arg="$HOME"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    help|--help|-h)
+      usage
+      exit 0
+      ;;
+    --backup-conflicts)
+      backup_conflicts=1
+      shift
+      ;;
+    --skip-packages)
+      skip_packages=1
+      shift
+      ;;
+    --skip-git)
+      skip_git=1
+      shift
+      ;;
+    --with-valet)
+      with_valet=1
+      shift
+      ;;
+    --dry-run|-n)
+      dry_run=1
+      shift
+      ;;
+    --target)
+      if [[ $# -lt 2 ]]; then
+        printf 'Missing directory for --target\n' >&2
+        exit 2
+      fi
+      target_arg="$2"
+      shift 2
+      ;;
+    --target=*)
+      target_arg="${1#--target=}"
+      shift
+      ;;
+    -*)
+      printf 'Unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      if [[ -n "$explicit_profile" ]]; then
+        printf 'Unexpected argument: %s\n' "$1" >&2
+        usage >&2
+        exit 2
+      fi
+      explicit_profile="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ ! -d "$target_arg" ]]; then
+  printf 'Target must be an existing directory: %s\n' "$target_arg" >&2
+  exit 2
+fi
+
+repo_dir="$(CDPATH= cd -- "$script_dir/../.." && pwd -P && printf x)"
+repo_dir="${repo_dir%$'\nx'}"
+target="$(CDPATH= cd -- "$target_arg" && pwd -P && printf x)"
+target="${target%$'\nx'}"
+target_flag="$(format_target_flag "$target")"
+
+alt_target=0
+if is_alternate_target "$target"; then
+  alt_target=1
+fi
+
+load_extra_roots
+resolve_host_profile "$explicit_profile"
+profile="$RESOLVED_PROFILE"
+set_profile_packages "$profile"
+load_selected_skills
+
+tmp_downloads=()
+cleanup_tmp_downloads() {
+  local f
+  for f in "${tmp_downloads[@]+"${tmp_downloads[@]}"}"; do
+    rm -f -- "$f"
+  done
+}
+trap cleanup_tmp_downloads EXIT
+
+print_prospective_links() {
+  local pkg pkg_root src rel dest expected root name
+  for pkg in "${packages[@]}"; do
+    pkg_root="$repo_dir/home/$pkg"
+    while IFS= read -r -d '' src; do
+      rel="${src#"$pkg_root"/}"
+      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
+      dest="$target/$rel"
+      expected="$repo_dir/home/$pkg/$rel"
+      if ! link_points_to "$dest" "$expected" 1; then
+        printf 'LINK: %s => %s\n' "$rel" "$expected"
+      fi
+    done < <(find "$pkg_root" \( -type f -o -type l \) -print0)
+  done
+
+  for root in "${SKILL_ROOTS[@]}"; do
+    for name in "${selected_skills[@]+"${selected_skills[@]}"}"; do
+      expected="$repo_dir/skills/$name"
+      if ! is_owned_skill_link "$root" "$name"; then
+        printf 'LINK: %s/%s => %s\n' "$root" "$name" "$expected"
+      fi
+    done
+  done
+}
+
+# 0. Pre-flight inventory BEFORE any package call or target mutation.
+legacy_links=()
+while IFS= read -r -d '' leg_rel; do
+  legacy_links+=("$leg_rel")
+done < <(list_legacy_config_links_nul "$repo_dir")
+
+if [[ ${#legacy_links[@]} -gt 0 ]]; then
+  printf 'Legacy dotfiles symlinks detected in %s:\n' "$target" >&2
+  for leg_rel in "${legacy_links[@]}"; do
+    printf '  %s -> %s\n' "$leg_rel" "$(readlink "$target/$leg_rel")" >&2
+  done
+  printf 'Preview with: dot/bin/dot migrate%s\n' "$target_flag" >&2
+  printf 'Apply with:   dot/bin/dot migrate --apply%s\n' "$target_flag" >&2
+  printf 'Then rerun:   dot/bin/dot init %s%s\n' "$profile" "$target_flag" >&2
+  exit 1
+fi
+
+fatal_msgs=()
+other_msgs=()
+manual_msgs=()
+backup_rels=()
+backup_kinds=()
+
+_add_unique_backup() {
+  local cand_rel="$1"
+  local cand_kind="$2"
+  local item
+  for item in "${backup_rels[@]+"${backup_rels[@]}"}"; do
+    [[ "$item" == "$cand_rel" ]] && return 0
+  done
+  backup_rels+=("$cand_rel")
+  backup_kinds+=("$cand_kind")
+}
+
+while IFS= read -r -d '' b_kind && IFS= read -r -d '' b_rel && IFS= read -r -d '' b_detail; do
+  msg="$(format_preflight_blocker "$b_kind" "$b_rel" "$b_detail")"
+  case "$b_kind" in
+    fatal_*)
+      fatal_msgs+=("$msg")
+      ;;
+    other_profile)
+      other_msgs+=("$msg")
+      ;;
+    legacy)
+      legacy_links+=("$b_rel")
+      ;;
+    conflict_dir)
+      manual_msgs+=("$msg")
+      ;;
+    conflict_file|conflict_symlink|parent_file|parent_symlink)
+      _add_unique_backup "$b_rel" "$b_kind"
+      ;;
+  esac
+done < <(collect_preflight_blockers_nul 1)
+
+if [[ ${#fatal_msgs[@]} -gt 0 ]]; then
+  for msg in "${fatal_msgs[@]}"; do
+    printf '%s\n' "$msg" >&2
+  done
+  exit 1
+fi
+
+if [[ ${#other_msgs[@]} -gt 0 ]]; then
+  for msg in "${other_msgs[@]}"; do
+    printf '%s\n' "$msg" >&2
+  done
+  printf 'Unstow the existing profile before initializing %s.\n' "$profile" >&2
+  exit 1
+fi
+
+if [[ ${#legacy_links[@]} -gt 0 ]]; then
+  printf 'Legacy dotfiles symlinks block initialization. Run dot/bin/dot migrate --apply%s first.\n' "$target_flag" >&2
+  exit 1
+fi
+
+if [[ ${#manual_msgs[@]} -gt 0 ]]; then
+  for msg in "${manual_msgs[@]}"; do
+    printf '%s\n' "$msg" >&2
+  done
+  printf 'Existing directories at managed target paths require manual review (not backed up automatically).\n' >&2
+  exit 1
+fi
+
+check_backup_root_safe() {
+  local root_dir="$target/.dotfiles-backups"
+  if [[ -L "$root_dir" ]]; then
+    printf 'Refusing to write backups through symlinked directory: %s\n' "$root_dir" >&2
+    return 1
+  fi
+  if [[ -e "$root_dir" && ! -d "$root_dir" ]]; then
+    printf 'Backup root exists and is not a directory: %s\n' "$root_dir" >&2
+    return 1
+  fi
+  return 0
+}
+
+if [[ ${#backup_rels[@]} -gt 0 ]]; then
+  if ((dry_run)); then
+    if ((backup_conflicts)); then
+      check_backup_root_safe || exit 1
+      printf '[plan] Would back up %d conflicting path(s) to %s/.dotfiles-backups/init-conflicts-<timestamp>/\n' \
+        "${#backup_rels[@]}" "$target"
+      idx=0
+      while [[ $idx -lt ${#backup_rels[@]} ]]; do
+        printf '  WOULD BACK UP: %s (%s)\n' "${backup_rels[$idx]}" "${backup_kinds[$idx]}"
+        idx=$((idx + 1))
+      done
+    else
+      printf 'Conflicting paths found in %s:\n' "$target" >&2
+      idx=0
+      while [[ $idx -lt ${#backup_rels[@]} ]]; do
+        printf '  %s (%s)\n' "$target/${backup_rels[$idx]}" "${backup_kinds[$idx]}" >&2
+        idx=$((idx + 1))
+      done
+      printf 'No files were changed. Rerun with: dot/bin/dot init %s --backup-conflicts%s\n' "$profile" "$target_flag" >&2
+      exit 1
+    fi
+  else
+    if ((backup_conflicts == 0)); then
+      printf 'Conflicting paths found in %s:\n' "$target" >&2
+      idx=0
+      while [[ $idx -lt ${#backup_rels[@]} ]]; do
+        printf '  %s (%s)\n' "$target/${backup_rels[$idx]}" "${backup_kinds[$idx]}" >&2
+        idx=$((idx + 1))
+      done
+      if [[ -t 0 && -t 1 ]]; then
+        printf 'Back up these %d path(s) to %s/.dotfiles-backups/ and continue? [y/N] ' "${#backup_rels[@]}" "$target"
+        reply=""
+        if ! read -r reply; then
+          printf '\nAborted; no files were changed.\n' >&2
+          exit 1
+        fi
+        case "$reply" in
+          y|Y|yes|YES)
+            backup_conflicts=1
+            ;;
+          *)
+            printf 'Aborted; no files were changed.\n' >&2
+            exit 1
+            ;;
+        esac
+      else
+        printf 'No files were changed. Move the conflicting paths aside or rerun with: dot/bin/dot init %s --backup-conflicts%s\n' \
+          "$profile" "$target_flag" >&2
+        exit 1
+      fi
+    fi
+    check_backup_root_safe || exit 1
+  fi
+fi
+
+# 1. Platform packages.
+bundle_failed=0
+if ((alt_target)); then
+  printf '[skip] Alternate --target specified (%s); skipping host package and runtime steps (settings only)\n' "$target"
+elif ((skip_packages)); then
+  printf '[skip] Skipping platform package installation (--skip-packages)\n'
+elif ((dry_run)); then
+  if [[ "$profile" == "omarchy" ]]; then
+    printf '[plan] Would run: omarchy pkg add stow omarchy-zsh zsh-autosuggestions\n'
+  else
+    printf '[plan] Would run: brew bundle --no-upgrade --file=%s/packages/Brewfile.%s\n' "$repo_dir" "$profile"
+  fi
+else
+  if [[ "$profile" == "omarchy" ]]; then
+    if ! command -v omarchy >/dev/null 2>&1; then
+      printf 'omarchy command not found on PATH; install packages manually or pass --skip-packages.\n' >&2
+      exit 1
+    fi
+    printf '[step] Installing Omarchy packages\n'
+    omarchy pkg add stow omarchy-zsh zsh-autosuggestions
+  else
+    ensure_brew_on_path
+    if ! command -v brew >/dev/null 2>&1; then
+      if [[ "$profile" == "client" ]]; then
+        printf '%s\n' 'Homebrew is not installed. Install it from https://brew.sh, then run this script again.' >&2
+        exit 1
+      fi
+      if ! command -v curl >/dev/null 2>&1; then
+        printf '%s\n' 'curl is required to install Homebrew. Install curl or Homebrew first, then rerun.' >&2
+        exit 1
+      fi
+      printf '%s\n' 'Installing Homebrew'
+      brew_dl="$(mktemp "${TMPDIR:-/tmp}/dot-brew-install.XXXXXX")"
+      tmp_downloads+=("$brew_dl")
+      curl -fsSL "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" -o "$brew_dl"
+      if [[ ! -s "$brew_dl" ]]; then
+        printf '%s\n' 'Downloaded Homebrew installer was empty; aborting.' >&2
+        exit 1
+      fi
+      /bin/bash "$brew_dl"
+      ensure_brew_on_path
+      if ! command -v brew >/dev/null 2>&1; then
+        printf '%s\n' 'Homebrew did not become available on PATH after installation.' >&2
+        exit 1
+      fi
+    fi
+
+    printf 'Installing Homebrew packages (%s)\n' "$profile"
+    brew bundle --no-upgrade --file="$repo_dir/packages/Brewfile.$profile" || bundle_failed=1
+  fi
+fi
+
+# 2. Verify GNU Stow before moving any backups.
+if ! command -v stow >/dev/null 2>&1; then
+  if ((dry_run && skip_packages == 0 && alt_target == 0)); then
+    printf '[plan] GNU Stow is not installed yet (would be installed in package step); showing prospective links\n'
+  else
+    printf '%s\n' 'GNU Stow did not install, so no settings were linked. Fix the errors above and rerun.' >&2
+    exit 1
+  fi
+fi
+
+# 3. Back up conflicting regular files and foreign symlinks safely.
+backup_dir=""
+if ((dry_run == 0)) && [[ ${#backup_rels[@]} -gt 0 ]]; then
+  check_backup_root_safe || exit 1
+  mkdir -p "$target/.dotfiles-backups"
+  backup_dir="$(mktemp -d "$target/.dotfiles-backups/init-conflicts-$(date +%Y%m%d-%H%M%S).XXXXXX")"
+  chmod 700 "$backup_dir"
+  printf '[step] Backing up %d conflicting path(s) to %s\n' "${#backup_rels[@]}" "$backup_dir"
+
+  moved_count=0
+  for rel in "${backup_rels[@]}"; do
+    src_path="$target/$rel"
+    if find_bad_ancestor "$target" "$rel" >/dev/null 2>&1; then
+      printf 'Backup aborted: unexpected blocking parent above %s (completed %d backup(s) remain in %s)\n' \
+        "$rel" "$moved_count" "$backup_dir" >&2
+      exit 1
+    fi
+    if owner_package_for_link "$rel" >/dev/null 2>&1; then
+      printf 'Backup aborted: %s is an owned Stow link (completed %d backup(s) remain in %s)\n' \
+        "$rel" "$moved_count" "$backup_dir" >&2
+      exit 1
+    fi
+    if [[ -d "$src_path" && ! -L "$src_path" ]]; then
+      printf 'Backup aborted: %s is a real directory (completed %d backup(s) remain in %s)\n' \
+        "$rel" "$moved_count" "$backup_dir" >&2
+      exit 1
+    fi
+    if [[ ! -L "$src_path" && ! -e "$src_path" ]]; then
+      continue
+    fi
+    mkdir -p "$(dirname -- "$backup_dir/$rel")"
+    if ! mv -- "$src_path" "$backup_dir/$rel"; then
+      printf 'Backup failed while moving %s (%d completed backup(s) remain in %s)\n' \
+        "$rel" "$moved_count" "$backup_dir" >&2
+      exit 1
+    fi
+    moved_count=$((moved_count + 1))
+    printf '  BACKED UP: %s -> %s\n' "$rel" "$backup_dir/$rel"
+  done
+fi
+
+# 4. Link configs and agent skills.
+if ((dry_run)); then
+  if [[ ${#backup_rels[@]} -gt 0 ]] || ! command -v stow >/dev/null 2>&1; then
+    print_prospective_links
+  else
+    "$script_dir/dot" restow "$profile" --dry-run --target "$target"
+  fi
+  printf 'Dry run complete (no files changed)\n'
+  exit 0
+fi
+
+printf '[step] Linking %s configs and agent skills\n' "$profile"
+if ! "$script_dir/dot" restow "$profile" --target "$target"; then
+  if [[ -n "$backup_dir" ]]; then
+    printf 'Linking failed; backed-up files remain preserved in %s\n' "$backup_dir" >&2
+  fi
+  exit 1
+fi
+printf '[ok]   Linked %s configs and agent skills\n' "$profile"
+
+# Report partial Homebrew failures before NVM/Valet can mask them.
+if ((bundle_failed)); then
+  printf '%s\n' 'Some Homebrew packages did not install. Settings are linked; fix the errors above and rerun.' >&2
+  exit 1
+fi
+
+# 5. Platform post-link steps.
+if ((alt_target == 0)); then
+  if [[ "$profile" == "omarchy" ]]; then
+    if command -v fc-cache >/dev/null 2>&1; then
+      fc-cache "$target/.local/share/fonts"
+    else
+      printf '[warn] fc-cache not found on PATH; skipping font cache refresh\n'
+    fi
+  elif [[ "$profile" == "personal" ]]; then
+    export NVM_DIR="$target/.nvm"
+    NVM_VERSION="v0.40.4"
+
+    if [[ ! -s "$NVM_DIR/nvm.sh" ]]; then
+      if ! command -v curl >/dev/null 2>&1; then
+        printf '%s\n' 'curl is required to install NVM. Settings are linked; install curl and rerun.' >&2
+        exit 1
+      fi
+      printf 'Installing NVM %s\n' "$NVM_VERSION"
+      nvm_dl="$(mktemp "${TMPDIR:-/tmp}/dot-nvm-install.XXXXXX")"
+      tmp_downloads+=("$nvm_dl")
+      curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/$NVM_VERSION/install.sh" -o "$nvm_dl"
+      if [[ ! -s "$nvm_dl" ]]; then
+        printf '%s\n' 'Downloaded NVM installer was empty; aborting.' >&2
+        exit 1
+      fi
+      PROFILE=/dev/null bash "$nvm_dl"
+    fi
+
+    # shellcheck disable=SC1091
+    source "$NVM_DIR/nvm.sh"
+    nvm install --lts
+    nvm alias default 'lts/*'
+
+    if ((with_valet)) || [[ "${INSTALL_VALET:-0}" == "1" ]]; then
+      printf '%s\n' 'Installing Valet'
+      composer global require laravel/valet
+      valet install
+
+      DEFAULT_SITES_DIR="$target/sites"
+      if [[ -z "${SITES_DIR:-}" && -t 0 ]]; then
+        sites_dir_input=""
+        read -r -p "Where should Valet park sites? [$DEFAULT_SITES_DIR] " sites_dir_input || sites_dir_input=""
+        SITES_DIR="${sites_dir_input:-$DEFAULT_SITES_DIR}"
+      else
+        SITES_DIR="${SITES_DIR:-$DEFAULT_SITES_DIR}"
+      fi
+
+      mkdir -p "$SITES_DIR"
+      (
+        cd -- "$SITES_DIR"
+        valet park
+      )
+    else
+      printf '%s\n' 'Skipping Valet install. Run with --with-valet or INSTALL_VALET=1 to enable it.'
+    fi
+  fi
+fi
+
+# 6. Local Git identity setup (staged before writing; preserves existing files).
+setup_local_git_identity() {
+  local gc="$target/.gitconfig"
+  if [[ -f "$gc" && ! -L "$gc" ]]; then
+    printf '[ok]   Local ~/.gitconfig already present\n'
+    return 0
+  fi
+  if [[ -L "$gc" || -e "$gc" ]]; then
+    printf '[warn] %s exists as a non-regular file; leaving untouched\n' "$gc"
+    return 0
+  fi
+
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    printf '[next] Configure local Git identity: see examples/git/README.md\n'
+    return 0
+  fi
+
+  printf 'Configure local ~/.gitconfig now? [personal/work/both/skip] (skip): '
+  local mode=""
+  if ! read -r mode; then
+    printf '\n[skip] Skipped local Git identity setup\n'
+    return 0
+  fi
+  case "$mode" in
+    personal|work|both) ;;
+    ""|skip)
+      printf '[skip] Skipped local Git identity setup (see examples/git/README.md)\n'
+      return 0
+      ;;
+    *)
+      printf '[skip] Unrecognized choice (%s); skipped local Git identity setup\n' "$mode"
+      return 0
+      ;;
+  esac
+
+  if [[ -L "$target/.config" || -L "$target/.config/git" ]]; then
+    printf '[warn] Refusing to write Git identity through symlinked .config/git; configure manually\n'
+    return 0
+  fi
+  if [[ -e "$target/.config/git" && ! -d "$target/.config/git" ]]; then
+    printf '[warn] %s/.config/git exists and is not a directory; configure manually\n' "$target"
+    return 0
+  fi
+
+  local need_personal=0
+  local need_work=0
+  [[ "$mode" == "personal" || "$mode" == "both" ]] && need_personal=1
+  [[ "$mode" == "work" || "$mode" == "both" ]] && need_work=1
+
+  local write_personal=0
+  local write_work=0
+  local p_file="$target/.config/git/personal.inc"
+  local w_file="$target/.config/git/work.inc"
+
+  if ((need_personal)); then
+    if [[ -L "$p_file" ]]; then
+      printf '[warn] Refusing to overwrite symlink %s; configure Git identity manually\n' "$p_file"
+      return 0
+    elif [[ ! -e "$p_file" ]]; then
+      write_personal=1
+    fi
+  fi
+  if ((need_work)); then
+    if [[ -L "$w_file" ]]; then
+      printf '[warn] Refusing to overwrite symlink %s; configure Git identity manually\n' "$w_file"
+      return 0
+    elif [[ ! -e "$w_file" ]]; then
+      write_work=1
+    fi
+  fi
+
+  local p_name="" p_email="" w_name="" w_email=""
+  if ((write_personal)); then
+    printf 'Personal Git user.name: '
+    if ! read -r p_name; then
+      printf '\n[skip] Aborted local Git setup on EOF; no files written\n'
+      return 0
+    fi
+    printf 'Personal Git user.email: '
+    if ! read -r p_email; then
+      printf '\n[skip] Aborted local Git setup on EOF; no files written\n'
+      return 0
+    fi
+    if [[ -z "$p_name" || -z "$p_email" ]]; then
+      printf '[skip] Name and email are required; no Git files written\n'
+      return 0
+    fi
+  fi
+
+  if ((write_work)); then
+    printf 'Work Git user.name: '
+    if ! read -r w_name; then
+      printf '\n[skip] Aborted local Git setup on EOF; no files written\n'
+      return 0
+    fi
+    printf 'Work Git user.email: '
+    if ! read -r w_email; then
+      printf '\n[skip] Aborted local Git setup on EOF; no files written\n'
+      return 0
+    fi
+    if [[ -z "$w_name" || -z "$w_email" ]]; then
+      printf '[skip] Name and email are required; no Git files written\n'
+      return 0
+    fi
+  fi
+
+  _write_identity_inc() {
+    local dest="$1" name="$2" email="$3"
+    local tmp_f
+    tmp_f="$(mktemp "$target/.config/git/.dot-id.XXXXXX")"
+    chmod 600 "$tmp_f"
+    if command -v git >/dev/null 2>&1; then
+      git config --file "$tmp_f" user.name "$name"
+      git config --file "$tmp_f" user.email "$email"
+    else
+      printf '[user]\n\tname = %s\n\temail = %s\n' "$name" "$email" > "$tmp_f"
+    fi
+    mv -- "$tmp_f" "$dest"
+  }
+
+  mkdir -p "$target/.config/git"
+  local tmp_f
+  if ((write_personal)); then
+    _write_identity_inc "$p_file" "$p_name" "$p_email"
+  fi
+  if ((write_work)); then
+    _write_identity_inc "$w_file" "$w_name" "$w_email"
+  fi
+
+  tmp_f="$(mktemp "$target/.gitconfig.dot-init.XXXXXX")"
+  cp "$repo_dir/examples/git/gitconfig.$mode" "$tmp_f"
+  mv -- "$tmp_f" "$gc"
+  printf '[ok]   Configured local ~/.gitconfig (%s)\n' "$mode"
+}
+
+if ((skip_git)); then
+  printf '[skip] Skipping local Git identity check (--skip-git)\n'
+else
+  setup_local_git_identity
+fi
+
+printf '%s\n' 'Completed'

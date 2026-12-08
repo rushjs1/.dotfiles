@@ -15,7 +15,8 @@ source "$script_dir/../lib/profile.sh"
 
 usage() {
   cat <<'EOF'
-Usage: dot doctor [personal|omarchy|client] [--target DIR]
+Usage: dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]
+       dot doctor [personal|omarchy|client] [--target DIR]
        dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]
        dot migrate [--apply] [--target DIR] [--from DIR]
        dot export DIR
@@ -140,6 +141,10 @@ case "$1" in
   help|--help|-h)
     usage
     exit 0
+    ;;
+  init)
+    shift
+    exec "$script_dir/dot-init" "$@"
     ;;
   doctor)
     shift

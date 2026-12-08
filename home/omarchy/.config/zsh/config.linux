@@ -18,6 +18,7 @@ path=(
   "$HOME/.lmstudio/bin"
   "${path[@]}"
 )
+[[ -d "$HOME/.dotfiles/dot/bin" ]] && path=("$HOME/.dotfiles/dot/bin" "${path[@]}")
 
 # Register personal completions before Omarchy initializes zsh's completion system.
 fpath=("$HOME/.zsh/completions" "${fpath[@]}")

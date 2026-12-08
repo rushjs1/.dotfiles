@@ -1207,3 +1207,271 @@ if doc_ns_out="$(PATH="$doc_nostow" "$dot" doctor client --target "$doc_empty" 2
 fi
 grep -qF '[fail] Required tool missing: stow' <<< "$doc_ns_out"
 printf 'Passed dot doctor checks\n'
+
+# 15. dot init: stock conflicts, --backup-conflicts, idempotency, partial install, missing deps,
+#     Valet/SITES_DIR, alternate --target, interactive PTY Git setup/EOF, and zsh PATH precedence.
+init_stubs="$scratch/init-stubs"
+init_log="$scratch/init.log"
+mkdir -p "$init_stubs"
+cat > "$init_stubs/uname" <<'EOF'
+#!/usr/bin/env bash
+printf 'Darwin\n'
+EOF
+cat > "$init_stubs/brew" <<EOF
+#!/usr/bin/env bash
+printf 'brew %s\n' "\$*" >> "$init_log"
+EOF
+cat > "$init_stubs/composer" <<EOF
+#!/usr/bin/env bash
+printf 'composer %s\n' "\$*" >> "$init_log"
+EOF
+cat > "$init_stubs/valet" <<EOF
+#!/usr/bin/env bash
+printf 'valet %s (pwd=%s)\n' "\$*" "\$PWD" >> "$init_log"
+EOF
+chmod +x "$init_stubs/uname" "$init_stubs/brew" "$init_stubs/composer" "$init_stubs/valet"
+
+# 15a. Non-interactive conflict refuses BEFORE calling brew or touching files; --dry-run --backup-conflicts previews cleanly.
+in_conf="$scratch/init-conf"
+in_ext="$scratch/init-ext-nvim"
+mkdir -p "$in_conf/.config" "$in_conf/.nvm" "$in_ext"
+printf 'keep-ext\n' > "$in_ext/keep.lua"
+printf 'my-zshrc\n' > "$in_conf/.zshrc"
+ln -s "$in_ext" "$in_conf/.config/nvim"
+cat > "$in_conf/.nvm/nvm.sh" <<EOF
+nvm() { printf 'nvm %s\n' "\$*" >> "$init_log"; }
+EOF
+: > "$init_log"
+if HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init personal >/dev/null 2>&1; then
+  printf 'Expected non-interactive dot init to refuse conflicts without --backup-conflicts.\n' >&2
+  exit 1
+fi
+[[ ! -s "$init_log" ]]
+[[ "$(cat "$in_conf/.zshrc")" == "my-zshrc" && -L "$in_conf/.config/nvim" ]]
+
+# Dry-run with --backup-conflicts previews backups and planned links without mutating anything.
+dry_init="$(HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init personal --backup-conflicts --dry-run)"
+grep -qF 'WOULD BACK UP: .zshrc' <<< "$dry_init"
+grep -qF 'WOULD BACK UP: .config/nvim (parent_symlink)' <<< "$dry_init"
+grep -qF 'LINK: .zshrc =>' <<< "$dry_init"
+[[ ! -s "$init_log" && "$(cat "$in_conf/.zshrc")" == "my-zshrc" && -L "$in_conf/.config/nvim" ]]
+
+# Live --backup-conflicts backs up regular file + foreign symlink (without touching referent!), then idempotent rerun succeeds.
+HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init personal --backup-conflicts --skip-git >/dev/null
+assert_linked_to "$in_conf/.zshrc" "$repo_dir/home/full/.zshrc"
+assert_linked_to "$in_conf/.config/nvim/init.lua" "$repo_dir/home/common/.config/nvim/init.lua"
+[[ "$(cat "$in_ext/keep.lua")" == "keep-ext" ]]
+bk_dir="$(find "$in_conf/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ "$(cat "$bk_dir/.zshrc")" == "my-zshrc" ]]
+[[ -L "$bk_dir/.config/nvim" && "$(readlink "$bk_dir/.config/nvim")" == "$in_ext" ]]
+
+# Idempotent rerun on already-installed home creates no second backup and exits 0.
+: > "$init_log"
+HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init personal --skip-git >/dev/null
+[[ "$(find "$in_conf/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1 ]]
+
+# 15b. Cross-profile refusal (personal already installed -> dot init client must fail BEFORE brew).
+: > "$init_log"
+if HOME="$in_conf" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
+  printf 'Expected dot init client on personal home to fail.\n' >&2
+  exit 1
+fi
+[[ ! -s "$init_log" ]]
+
+# 15c. Legacy symlink refusal (dangling .gitconfig -> repo/.gitconfig must fail BEFORE brew).
+in_leg="$scratch/init-leg"
+mkdir -p "$in_leg"
+ln -s "$repo_dir/.gitconfig" "$in_leg/.gitconfig"
+: > "$init_log"
+if HOME="$in_leg" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
+  printf 'Expected dot init to refuse legacy .gitconfig symlink.\n' >&2
+  exit 1
+fi
+[[ ! -s "$init_log" && -L "$in_leg/.gitconfig" ]]
+
+# 15d. Real directory at desired leaf path refuses even with --backup-conflicts; symlinked .dotfiles-backups refuses.
+in_dir="$scratch/init-real-dir"
+mkdir -p "$in_dir/.claude/skills/handoffs"
+printf 'keep\n' > "$in_dir/.claude/skills/handoffs/note.txt"
+if HOME="$in_dir" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
+  printf 'Expected real directory at managed leaf path to refuse --backup-conflicts.\n' >&2
+  exit 1
+fi
+[[ -f "$in_dir/.claude/skills/handoffs/note.txt" ]]
+
+in_symbk="$scratch/init-symbk"
+mkdir -p "$in_symbk" "$scratch/symbk-dest"
+printf 'block\n' > "$in_symbk/.zshrc"
+ln -s "$scratch/symbk-dest" "$in_symbk/.dotfiles-backups"
+if HOME="$in_symbk" PATH="$init_stubs:$PATH" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
+  printf 'Expected symlinked .dotfiles-backups to fail.\n' >&2
+  exit 1
+fi
+[[ "$(cat "$in_symbk/.zshrc")" == "block" ]]
+
+# 15e. Partial brew bundle failure links settings when stow exists, skips NVM/Valet, and exits 1.
+in_part_stubs="$scratch/init-partial-stubs"
+in_part_home="$scratch/init-partial-home"
+mkdir -p "$in_part_stubs" "$in_part_home/.nvm"
+cp "$init_stubs/uname" "$in_part_stubs/uname"
+cat > "$in_part_stubs/brew" <<EOF
+#!/usr/bin/env bash
+printf 'brew-fail %s\n' "\$*" >> "$init_log"
+exit 1
+EOF
+cat > "$in_part_home/.nvm/nvm.sh" <<EOF
+nvm() { printf 'nvm-should-not-run %s\n' "\$*" >> "$init_log"; }
+EOF
+chmod +x "$in_part_stubs/brew"
+: > "$init_log"
+if HOME="$in_part_home" PATH="$in_part_stubs:$PATH" "$dot" init personal --skip-git >/dev/null 2>&1; then
+  printf 'Expected partial brew bundle failure to exit non-zero.\n' >&2
+  exit 1
+fi
+assert_linked_to "$in_part_home/.zshrc" "$repo_dir/home/full/.zshrc"
+! grep -qF 'nvm-should-not-run' "$init_log"
+
+# 15f. Missing stow refuses cleanly before moving any backups.
+in_nostow_bin="$scratch/init-nostow-bin"
+in_nostow_home="$scratch/init-nostow-home"
+mkdir -p "$in_nostow_bin" "$in_nostow_home"
+printf 'keep-zshrc\n' > "$in_nostow_home/.zshrc"
+for tool in bash env perl find awk grep rm mv mktemp mkdir cp chmod readlink dirname basename date; do
+  real_tool="$(command -v "$tool" 2>/dev/null || true)"
+  [[ -n "$real_tool" ]] && ln -s "$real_tool" "$in_nostow_bin/$tool"
+done
+cp "$init_stubs/uname" "$init_stubs/brew" "$in_nostow_bin/"
+if HOME="$in_nostow_home" PATH="$in_nostow_bin" "$dot" init client --backup-conflicts >/dev/null 2>&1; then
+  printf 'Expected missing stow to fail dot init.\n' >&2
+  exit 1
+fi
+[[ ! -L "$in_nostow_home/.zshrc" && "$(cat "$in_nostow_home/.zshrc")" == "keep-zshrc" ]]
+[[ ! -d "$in_nostow_home/.dotfiles-backups" ]]
+
+# 15g. INSTALL_VALET=1 + SITES_DIR parks Valet at the requested directory.
+in_valet_home="$scratch/init-valet-home"
+in_sites="$scratch/custom sites"
+mkdir -p "$in_valet_home/.nvm"
+cat > "$in_valet_home/.nvm/nvm.sh" <<EOF
+nvm() { printf 'nvm %s\n' "\$*" >> "$init_log"; }
+EOF
+: > "$init_log"
+HOME="$in_valet_home" INSTALL_VALET=1 SITES_DIR="$in_sites" PATH="$init_stubs:$PATH" "$repo_dir/install.sh" >/dev/null
+grep -qF 'composer global require laravel/valet' "$init_log"
+grep -qF "valet park (pwd=$in_sites)" "$init_log"
+
+# 15h. Alternate --target runs settings-only and never invokes brew or NVM.
+in_alt="$scratch/init-alt"
+mkdir -p "$in_alt"
+: > "$init_log"
+alt_out="$(PATH="$init_stubs:$PATH" "$dot" init client --target "$in_alt" --skip-git)"
+grep -qF 'skipping host package and runtime steps' <<< "$alt_out"
+[[ ! -s "$init_log" ]]
+assert_linked_to "$in_alt/.zshrc" "$repo_dir/home/client/.zshrc"
+
+# 15i. Interactive PTY conflict confirmation + interactive Git identity setup + EOF abort (zero partial files).
+if command -v python3 >/dev/null 2>&1; then
+  pty_home="$scratch/init-pty-home"
+  mkdir -p "$pty_home"
+  printf 'old-local\n' > "$pty_home/.zshrc"
+  python3 - "$dot" "$pty_home" "$init_stubs:$PATH" <<'PY'
+import os, pty, select, subprocess, sys, time
+dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
+master, slave = pty.openpty()
+env = dict(os.environ, HOME=home, PATH=path)
+p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+buf = b''
+sent = set()
+deadline = time.time() + 20
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.1)
+    if r:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        buf += chunk
+        if b'[y/N]' in buf and 'bk' not in sent:
+            os.write(master, b'y\n'); sent.add('bk')
+        if b'[personal/work/both/skip]' in buf and 'mode' not in sent:
+            os.write(master, b'both\n'); sent.add('mode')
+        if b'Personal Git user.name:' in buf and 'pn' not in sent:
+            os.write(master, b'Fixture Personal\n'); sent.add('pn')
+        if b'Personal Git user.email:' in buf and 'pe' not in sent:
+            os.write(master, b'personal@fixture.test\n'); sent.add('pe')
+        if b'Work Git user.name:' in buf and 'wn' not in sent:
+            os.write(master, b'Fixture Work\n'); sent.add('wn')
+        if b'Work Git user.email:' in buf and 'we' not in sent:
+            os.write(master, b'work@fixture.test\n'); sent.add('we')
+    if p.poll() is not None:
+        break
+os.close(master)
+rc = p.wait(timeout=5)
+if rc != 0:
+    sys.stderr.write(buf.decode('utf-8', 'replace'))
+    sys.exit(rc)
+PY
+  [[ -f "$pty_home/.gitconfig" && ! -L "$pty_home/.gitconfig" ]]
+  grep -qF 'personal@fixture.test' "$pty_home/.config/git/personal.inc"
+  grep -qF 'work@fixture.test' "$pty_home/.config/git/work.inc"
+
+  # EOF mid-Git prompt leaves zero Git files written.
+  pty_eof="$scratch/init-pty-eof"
+  mkdir -p "$pty_eof"
+  python3 - "$dot" "$pty_eof" "$init_stubs:$PATH" <<'PY'
+import os, pty, select, subprocess, sys, time
+dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
+master, slave = pty.openpty()
+env = dict(os.environ, HOME=home, PATH=path)
+p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+buf = b''
+sent = set()
+deadline = time.time() + 20
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.1)
+    if r:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        buf += chunk
+        if b'[personal/work/both/skip]' in buf and 'mode' not in sent:
+            os.write(master, b'personal\n'); sent.add('mode')
+        if b'Personal Git user.name:' in buf and 'eof' not in sent:
+            os.write(master, b'Partial Name\n\x04\x04'); sent.add('eof')
+    if p.poll() is not None:
+        break
+os.close(master)
+rc = p.wait(timeout=5)
+if rc != 0:
+    sys.stderr.write(buf.decode('utf-8', 'replace'))
+    sys.exit(rc)
+PY
+  [[ ! -e "$pty_eof/.gitconfig" && ! -e "$pty_eof/.config/git/personal.inc" ]]
+fi
+
+# 15j. Real zsh PATH wiring puts ~/.dotfiles/dot/bin ahead of Graphviz 'dot'.
+if command -v zsh >/dev/null 2>&1; then
+  zsh_path_home="$scratch/zsh-path-home"
+  zsh_gv="$scratch/zsh-gv"
+  mkdir -p "$zsh_path_home" "$zsh_gv"
+  ln -s "$repo_dir" "$zsh_path_home/.dotfiles"
+  printf '#!/bin/sh\necho graphviz-dot\n' > "$zsh_gv/dot"
+  chmod +x "$zsh_gv/dot"
+  zsh -n "$repo_dir/home/full/.zshrc" "$repo_dir/home/omarchy/.config/zsh/config.linux"
+  grep -qF '.dotfiles/dot/bin' "$repo_dir/home/full/.zshrc"
+  grep -qF '.dotfiles/dot/bin' "$repo_dir/home/omarchy/.config/zsh/config.linux"
+  ! grep -qF '.dotfiles/dot/bin' "$repo_dir/home/client/.zshrc"
+  if [[ -r /etc/os-release ]] && (ID=""; source /etc/os-release && [[ "${ID:-}" == "omarchy" ]]); then
+    "$dot" stow omarchy --target "$zsh_path_home"
+    resolved_dot="$(HOME="$zsh_path_home" PATH="$zsh_gv:$PATH" zsh -i -c 'command -v dot' 2>/dev/null | tail -n 1)"
+    [[ "$resolved_dot" == "$zsh_path_home/.dotfiles/dot/bin/dot" ]]
+  fi
+fi
+printf 'Passed dot init checks\n'

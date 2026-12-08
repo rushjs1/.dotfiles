@@ -76,6 +76,7 @@ export PATH="$PATH:$HOME/.lmstudio/bin"
 # End of LM Studio CLI section
 
 export PATH="$HOME/.local/bin:$PATH"
+[[ -d "$HOME/.dotfiles/dot/bin" ]] && export PATH="$HOME/.dotfiles/dot/bin:$PATH"
 
 # herdr completions
 fpath=("$HOME/.zsh/completions" $fpath)
