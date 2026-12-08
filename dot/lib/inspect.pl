@@ -4,6 +4,7 @@
 use strict;
 use warnings;
 use Cwd qw(abs_path);
+use Errno qw(ENOENT ENOTDIR);
 use File::Basename qw(basename dirname);
 
 my @ALL_PKGS = qw(common full client omarchy);
@@ -64,13 +65,20 @@ sub link_points_to {
   return (defined $parts && ('/' . join('/', @$parts)) eq $expected) ? 1 : 0;
 }
 
+sub _lstat_ok {
+  return 1 if lstat($_[0]);
+  return 0 if $!{ENOENT} || $!{ENOTDIR};
+  die "Cannot inspect $_[0]: $!\n";
+}
+
 sub is_real_dir_path {
   my ($base, $rel) = @_;
   my $cur = $base;
   for my $seg (split m{/}, $rel, -1) {
     next if $seg eq '' || $seg eq '.';
     $cur .= "/$seg";
-    return 0 unless -d $cur && !-l $cur;
+    return 0 unless _lstat_ok($cur);
+    return 0 if -l _ || !-d _;
   }
   return 1;
 }
@@ -83,7 +91,8 @@ sub find_bad_ancestor {
   for my $seg (@segs) {
     push @pfx, $seg;
     $cur .= "/$seg";
-    return join('/', @pfx) if -l $cur || (-e $cur && !-d $cur);
+    return undef unless _lstat_ok($cur);
+    return join('/', @pfx) if -l _ || !-d _;
   }
   return undef;
 }
@@ -163,7 +172,7 @@ sub list_legacy_config_links {
     my ($rel) = @$pair;
     if (defined(my $bad = find_bad_ancestor($target, $rel))) {
       $emit->($bad) if -l "$target/$bad" && is_legacy_config_link($target, $bad, $from);
-    } elsif (-l "$target/$rel" && is_legacy_config_link($target, $rel, $from)) {
+    } elsif (_lstat_ok("$target/$rel") && -l _ && is_legacy_config_link($target, $rel, $from)) {
       $emit->($rel);
     }
   }
@@ -184,14 +193,16 @@ sub scan_migrate {
       } else {
         push @conflicts, "parent symlink or non-directory: $bad (blocks $rel)";
       }
-    } elsif (-l $full) {
+    } elsif (!_lstat_ok($full)) {
+      next;
+    } elsif (-l _) {
       if (link_points_to($full, "$from/$old", 0) || link_points_to($full, "$from/work-env/home/$rel", 0)) {
         $emit->($rel);
       } else {
         push @conflicts, "foreign symlink: $rel -> " . readlink($full);
       }
-    } elsif (-e $full) {
-      next if ($rel eq '.config/nvim' && -d $full) || $rel eq '.gitconfig';
+    } else {
+      next if ($rel eq '.config/nvim' && -d _) || $rel eq '.gitconfig';
       push @conflicts, "regular file: $rel";
     }
   }
@@ -249,7 +260,7 @@ sub managed_symlinks {
   walk_symlinks($target, '.config', undef, $add, 0) if is_real_dir_path($target, '.config');
   for my $root (@roots) {
     my $parent = dirname($root);
-    if (($parent eq '.' || is_real_dir_path($target, $parent)) && -l "$target/$root") { $add->($root); }
+    if (($parent eq '.' || is_real_dir_path($target, $parent)) && _lstat_ok("$target/$root") && -l _) { $add->($root); }
     elsif (is_real_dir_path($target, $root)) { walk_symlinks($target, $root, undef, $add, 1); }
   }
   return @links;
@@ -309,14 +320,14 @@ sub collect_inventory {
         next;
       }
       my ($dest, $exp) = ("$target/$rel", "$repo/home/$pkg/$rel");
-      if (-l $dest) {
+      if (!_lstat_ok($dest)) { push @miss_cfg, $rel; }
+      elsif (-l _) {
         if (link_points_to($dest, $exp, 1)) { $lnk_cfg++; }
         elsif (!($allow_dangling && is_stale($repo, $target, $rel, \%pkg_set))) {
           push @blockers, classify_link($repo, $target, $rel, 'conflict_symlink', 1);
         }
-      } elsif (-d $dest) { push @blockers, ['conflict_dir',  $rel, 'existing directory']; }
-      elsif (-e $dest)   { push @blockers, ['conflict_file', $rel, 'existing file']; }
-      else               { push @miss_cfg, $rel; }
+      } elsif (-d _) { push @blockers, ['conflict_dir',  $rel, 'existing directory']; }
+      else           { push @blockers, ['conflict_file', $rel, 'existing file']; }
     }
   }
 
@@ -332,12 +343,12 @@ sub collect_inventory {
       next if defined $bad;
       my ($exp, $dest) = ("$repo/skills/$name", "$target/$root/$name");
       if (!-f "$exp/SKILL.md") { push @blockers, ['fatal_missing_skill', "$root/$name", "$exp/SKILL.md"]; next; }
-      if (-l $dest) {
+      if (!_lstat_ok($dest)) { push @miss_sk, "$root/$name"; }
+      elsif (-l _) {
         if (link_points_to($dest, $exp, 0)) { $lnk_sk++ if -e $dest; }
         else { push @blockers, classify_link($repo, $target, "$root/$name", 'conflict_symlink', 0); }
-      } elsif (-d $dest) { push @blockers, ['conflict_dir',  "$root/$name", 'existing directory']; }
-      elsif (-e $dest)   { push @blockers, ['conflict_file', "$root/$name", 'existing file']; }
-      else               { push @miss_sk, "$root/$name"; }
+      } elsif (-d _) { push @blockers, ['conflict_dir',  "$root/$name", 'existing directory']; }
+      else           { push @blockers, ['conflict_file', "$root/$name", 'existing file']; }
     }
   }
   return (\@blockers, $lnk_cfg, $tot_cfg, \@miss_cfg, $lnk_sk, $tot_sk, \@miss_sk, \@skills);

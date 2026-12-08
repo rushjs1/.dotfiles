@@ -1954,6 +1954,32 @@ if "$dot" migrate --target "$mig_unr_t" >/dev/null 2>&1; then
 fi
 chmod 700 "$mig_unr_t/.config/nvim/locked"
 
+# Mode 000 on a parent above a skill root (.gemini/config) must fail BEFORE moving any legacy link.
+mig_parent_unr="$scratch/mig-parent-unreadable"
+mkdir -p "$mig_parent_unr/.gemini/config/skills"
+ln -s "$repo_dir/.zshrc" "$mig_parent_unr/.zshrc"
+ln -s "$repo_dir/skills/handoffs" "$mig_parent_unr/.gemini/config/skills/handoffs"
+chmod 000 "$mig_parent_unr/.gemini/config"
+if "$dot" migrate --apply --target "$mig_parent_unr" >/dev/null 2>&1; then
+  chmod 700 "$mig_parent_unr/.gemini/config"
+  printf 'Expected mode 000 parent above skill root to fail dot migrate --apply.\n' >&2; exit 1
+fi
+chmod 700 "$mig_parent_unr/.gemini/config"
+[[ -L "$mig_parent_unr/.zshrc" && -L "$mig_parent_unr/.gemini/config/skills/handoffs" && ! -d "$mig_parent_unr/.dotfiles-backups" ]]
+
+# Mode 000 on a legacy config parent (.config/hypr) must also fail BEFORE moving any legacy link.
+mig_hypr_unr="$scratch/mig-hypr-unreadable"
+mkdir -p "$mig_hypr_unr/.config/hypr"
+ln -s "$repo_dir/.zshrc" "$mig_hypr_unr/.zshrc"
+ln -s "$repo_dir/hypr/bindings.lua" "$mig_hypr_unr/.config/hypr/bindings.lua"
+chmod 000 "$mig_hypr_unr/.config/hypr"
+if "$dot" migrate --apply --target "$mig_hypr_unr" >/dev/null 2>&1; then
+  chmod 700 "$mig_hypr_unr/.config/hypr"
+  printf 'Expected mode 000 .config/hypr parent to fail dot migrate --apply.\n' >&2; exit 1
+fi
+chmod 700 "$mig_hypr_unr/.config/hypr"
+[[ -L "$mig_hypr_unr/.zshrc" && -L "$mig_hypr_unr/.config/hypr/bindings.lua" && ! -d "$mig_hypr_unr/.dotfiles-backups" ]]
+
 # 18g. Hidden dot-directories under skills/ are skipped on personal installs (Phase 3 parity).
 hid_sk_repo="$scratch/hid-sk-repo"
 hid_sk_t="$scratch/hid-sk-target"
