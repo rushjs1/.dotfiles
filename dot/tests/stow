@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export PYTHONDONTWRITEBYTECODE=1
 repo_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 dot="$repo_dir/dot/bin/dot"
+pty_driver="$repo_dir/dot/tests/pty_driver.py"
+# shellcheck source=./fixtures.sh
+source "$repo_dir/dot/tests/fixtures.sh"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-stow.XXXXXX")"
 scratch="$(CDPATH= cd -- "$scratch" && pwd -P)"
 trap 'rm -rf -- "$scratch"' EXIT
@@ -147,10 +151,8 @@ printf 'Passed .stowrc isolation checks\n'
 # 4. Finder .DS_Store files inside packages are ignored at top level and nested depths.
 ds_repo="$scratch/ds-repo"
 ds_target="$scratch/ds-target"
-mkdir -p "$ds_repo/dot/bin" "$ds_repo/dot/lib" "$ds_repo/home/common/.config/app" "$ds_repo/home/full" "$ds_target"
-cp "$dot" "$ds_repo/dot/bin/dot"
-cp "$repo_dir"/dot/lib/*.sh "$ds_repo/dot/lib/"
-chmod +x "$ds_repo/dot/bin/dot"
+mkdir -p "$ds_repo/home/common/.config/app" "$ds_repo/home/full" "$ds_target"
+copy_dot_runtime "$repo_dir" "$ds_repo"
 printf 'ok\n' > "$ds_repo/home/common/.config/app/settings"
 printf 'junk\n' > "$ds_repo/home/common/.DS_Store"
 printf 'junk\n' > "$ds_repo/home/common/.config/app/.DS_Store"
@@ -270,8 +272,6 @@ printf 'Passed installer checks\n'
 own_repo="$scratch/own-repo"
 own_target="$scratch/own-target"
 mkdir -p \
-  "$own_repo/dot/bin" \
-  "$own_repo/dot/lib" \
   "$own_repo/home/common/.config/nvim/olddir" \
   "$own_repo/home/common/.config/herdr" \
   "$own_repo/home/common/.config/example" \
@@ -279,9 +279,7 @@ mkdir -p \
   "$own_repo/home/omarchy/.config/ghostty" \
   "$own_target" \
   "$scratch/shared-hop"
-cp "$dot" "$own_repo/dot/bin/dot"
-cp "$repo_dir"/dot/lib/*.sh "$own_repo/dot/lib/"
-chmod +x "$own_repo/dot/bin/dot"
+copy_dot_runtime "$repo_dir" "$own_repo"
 printf 'old\n' > "$own_repo/home/common/.config/nvim/olddir/old.lua"
 printf 'herdr\n' > "$own_repo/home/common/.config/herdr/config.toml"
 printf 'example\n' > "$own_repo/home/common/.config/example/settings"
@@ -375,10 +373,8 @@ mkdir -p "$nl_mid"
 # Renaming an entire .config/<app> directory (including nested subdirs) prunes and unstows cleanly.
 ren_repo="$scratch/ren-repo"
 ren_target="$scratch/ren-target"
-mkdir -p "$ren_repo/dot/bin" "$ren_repo/dot/lib" "$ren_repo/home/common/.config/example/nested" "$ren_repo/home/full" "$ren_target"
-cp "$dot" "$ren_repo/dot/bin/dot"
-cp "$repo_dir"/dot/lib/*.sh "$ren_repo/dot/lib/"
-chmod +x "$ren_repo/dot/bin/dot"
+mkdir -p "$ren_repo/home/common/.config/example/nested" "$ren_repo/home/full" "$ren_target"
+copy_dot_runtime "$repo_dir" "$ren_repo"
 printf 'x\n' > "$ren_repo/home/common/.config/example/settings"
 printf 'y\n' > "$ren_repo/home/common/.config/example/nested/settings"
 "$ren_repo/dot/bin/dot" stow personal --target "$ren_target"
@@ -394,10 +390,8 @@ mv "$ren_repo/home/common/.config/example" "$ren_repo/home/common/.config/rename
 # File-to-directory replacement at the .config/<app> root path itself prunes and replaces cleanly.
 f2d_repo="$scratch/f2d-repo"
 f2d_target="$scratch/f2d-target"
-mkdir -p "$f2d_repo/dot/bin" "$f2d_repo/dot/lib" "$f2d_repo/home/common/.config" "$f2d_repo/home/full" "$f2d_target"
-cp "$dot" "$f2d_repo/dot/bin/dot"
-cp "$repo_dir"/dot/lib/*.sh "$f2d_repo/dot/lib/"
-chmod +x "$f2d_repo/dot/bin/dot"
+mkdir -p "$f2d_repo/home/common/.config" "$f2d_repo/home/full" "$f2d_target"
+copy_dot_runtime "$repo_dir" "$f2d_repo"
 printf 'v1\n' > "$f2d_repo/home/common/.config/new-app"
 "$f2d_repo/dot/bin/dot" stow personal --target "$f2d_target"
 rm -f "$f2d_repo/home/common/.config/new-app"
@@ -433,16 +427,12 @@ mkdir -p \
   "$mig_old_repo/skills/github-personal" \
   "$mig_old_repo/work-env/home/.config/nvim/lua/john/core" \
   "$mig_old_repo/work-env/home/.agents/skills/handoffs" \
-  "$mig_new_repo/dot/bin" \
-  "$mig_new_repo/dot/lib" \
   "$mig_new_repo/home/common/.config/nvim/lua/john/core" \
   "$mig_new_repo/home/full" \
   "$mig_shared" \
   "$mig_target/.config/nvim/lua/john" \
   "$mig_target/.agents/skills/handoffs"
-cp "$dot" "$repo_dir/dot/bin/dot-migrate" "$mig_new_repo/dot/bin/"
-cp "$repo_dir"/dot/lib/*.sh "$mig_new_repo/dot/lib/"
-chmod +x "$mig_new_repo/dot/bin/dot" "$mig_new_repo/dot/bin/dot-migrate"
+copy_dot_runtime "$repo_dir" "$mig_new_repo"
 printf 'init\n' > "$mig_new_repo/home/common/.config/nvim/init.lua"
 printf 'core\n' > "$mig_new_repo/home/common/.config/nvim/lua/john/core/init.lua"
 printf 'zsh\n' > "$mig_new_repo/home/full/.zshrc"
@@ -509,6 +499,18 @@ ln -s "$repo_dir/skills/github-personal" "$mig_client_target/.agents/skills/gith
 "$dot" stow client --target "$mig_client_target"
 [[ -L "$mig_client_target/.agents/skills/handoffs" ]]
 [[ ! -e "$mig_client_target/.agents/skills/github-personal" ]]
+
+# dot migrate --apply must refuse a symlinked ~/.dotfiles-backups directory.
+mig_bad_bk="$scratch/mig-bad-bk"
+mig_bad_bk_ext="$scratch/mig-bad-bk-ext"
+mkdir -p "$mig_bad_bk" "$mig_bad_bk_ext"
+ln -s "$repo_dir/.zshrc" "$mig_bad_bk/.zshrc"
+ln -s "$mig_bad_bk_ext" "$mig_bad_bk/.dotfiles-backups"
+if "$dot" migrate --apply --target "$mig_bad_bk" >/dev/null 2>&1; then
+  printf 'Expected dot migrate --apply to refuse symlinked .dotfiles-backups.\n' >&2
+  exit 1
+fi
+[[ -L "$mig_bad_bk/.zshrc" && -z "$(ls -A "$mig_bad_bk_ext")" ]]
 printf 'Passed migration helper checks\n'
 
 # 9. Git identity templates (personal, work, both), Omarchy XDG precedence,
@@ -596,16 +598,12 @@ printf 'Passed Git identity checks\n'
 sk_repo="$scratch/sk-repo"
 sk_target="$scratch/sk-target"
 mkdir -p \
-  "$sk_repo/dot/bin" \
-  "$sk_repo/dot/lib" \
   "$sk_repo/home/common" \
   "$sk_repo/home/full" \
   "$sk_repo/skills/alpha/scripts" \
   "$sk_repo/skills/beta" \
   "$sk_target"
-cp "$dot" "$sk_repo/dot/bin/dot"
-cp "$repo_dir"/dot/lib/*.sh "$sk_repo/dot/lib/"
-chmod +x "$sk_repo/dot/bin/dot"
+copy_dot_runtime "$repo_dir" "$sk_repo"
 printf 'common\n' > "$sk_repo/home/common/.ideavimrc"
 printf 'full\n' > "$sk_repo/home/full/.zshrc"
 printf '# alpha\n' > "$sk_repo/skills/alpha/SKILL.md"
@@ -990,12 +988,10 @@ fi
 [[ -f "$export_repo/home/.agents/skills/handoffs/SKILL.md" && ! -e "$export_repo/home/.agents/skills/handoffs/.DS_Store" ]]
 printf 'Passed client export checks\n'
 
-# 13. Shared profile evidence, verified legacy detector, and structured preflight blockers.
+# 13. Shared profile evidence, verified legacy detector, structured preflight blockers, and symlink aliases.
 (
-  # shellcheck source=../lib/path.sh
-  source "$repo_dir/dot/lib/path.sh"
-  # shellcheck source=../lib/profile.sh
-  source "$repo_dir/dot/lib/profile.sh"
+  # shellcheck source=../bin/dot
+  source "$repo_dir/dot/bin/dot"
 
   # quote_shell_arg round-trips spaces, single quotes, and newlines safely under Bash 3.2 and 5.x.
   tricky="dir with 'quotes' and"$'\n'"newline"
@@ -1003,19 +999,15 @@ printf 'Passed client export checks\n'
   eval "roundtrip=$quoted"
   [[ "$roundtrip" == "$tricky" ]]
 
-  load_extra_roots
-
   # Empty home and common-only/skills-only homes carry no profile evidence.
   ev_empty="$scratch/ev-empty"
   mkdir -p "$ev_empty/.agents/skills"
-  target="$ev_empty"
-  [[ "$(detect_installed_profile)" == "none" ]]
+  [[ "$(dot_inspect - profile "$repo_dir" "$ev_empty")" == "none" ]]
   ln -s "$repo_dir/skills/handoffs" "$ev_empty/.agents/skills/handoffs"
-  [[ "$(detect_installed_profile)" == "none" ]]
-  # Current four-root skill links must NEVER be flagged by list_legacy_config_links_nul.
-  legacy_count=0
-  while IFS= read -r -d '' _; do legacy_count=$((legacy_count + 1)); done < <(list_legacy_config_links_nul "$repo_dir")
-  [[ $legacy_count -eq 0 ]]
+  [[ "$(dot_inspect - profile "$repo_dir" "$ev_empty")" == "none" ]]
+  # Current four-root skill links must NEVER be flagged by legacy-config.
+  dot_inspect "$scratch/leg.out" legacy-config "$repo_dir" "$ev_empty"
+  [[ ! -s "$scratch/leg.out" ]]
 
   # Manual bookmark into repo or link behind a foreign symlinked .config must not select a profile.
   ev_book="$scratch/ev-bookmark"
@@ -1024,8 +1016,7 @@ printf 'Passed client export checks\n'
   ln -s "$repo_dir/home/full/.zshrc" "$ev_book/my-zsh-bookmark"
   ln -s "$ev_foreign_cfg" "$ev_book/.config"
   ln -s "../../../../home/omarchy/.config/omarchy/shell.json" "$ev_foreign_cfg/omarchy/shell.json"
-  target="$ev_book"
-  [[ "$(detect_installed_profile)" == "none" ]]
+  [[ "$(dot_inspect - profile "$repo_dir" "$ev_book")" == "none" ]]
 
   # Stowed personal -> full; stowed omarchy -> omarchy; stowed client -> client.
   ev_per="$scratch/ev-personal"
@@ -1035,15 +1026,13 @@ printf 'Passed client export checks\n'
   "$dot" stow personal --target "$ev_per"
   "$dot" stow omarchy --target "$ev_om"
   "$dot" stow client --target "$ev_cl"
-  target="$ev_per"; [[ "$(detect_installed_profile)" == "full" ]]
-  target="$ev_om"; [[ "$(detect_installed_profile)" == "omarchy" ]]
-  target="$ev_cl"; [[ "$(detect_installed_profile)" == "client" ]]
+  [[ "$(dot_inspect - profile "$repo_dir" "$ev_per")" == "full" ]]
+  [[ "$(dot_inspect - profile "$repo_dir" "$ev_om")" == "omarchy" ]]
+  [[ "$(dot_inspect - profile "$repo_dir" "$ev_cl")" == "client" ]]
 
   # Healthy stowed home has zero legacy config links.
-  target="$ev_om"
-  legacy_count=0
-  while IFS= read -r -d '' _; do legacy_count=$((legacy_count + 1)); done < <(list_legacy_config_links_nul "$repo_dir")
-  [[ $legacy_count -eq 0 ]]
+  dot_inspect "$scratch/leg-om.out" legacy-config "$repo_dir" "$ev_om"
+  [[ ! -s "$scratch/leg-om.out" ]]
 
   # Mixed profile detection (including dangling relative client link alongside full).
   ev_mix="$scratch/ev-mixed"
@@ -1052,8 +1041,7 @@ printf 'Passed client export checks\n'
   rm -f "$ev_mix/.zshrc"
   rel_client_zsh="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/client/.zshrc" "$ev_mix")"
   ln -s "$rel_client_zsh" "$ev_mix/.zshrc"
-  target="$ev_mix"
-  [[ "$(detect_installed_profile)" == "mixed" ]]
+  [[ "$(dot_inspect - profile "$repo_dir" "$ev_mix")" == "mixed" ]]
 
   # Structured preflight classifies legacy, other_profile, deduplicated parent_symlink, conflict_file, and conflict_dir.
   pf_target="$scratch/pf-target"
@@ -1067,28 +1055,29 @@ printf 'Passed client export checks\n'
   mkdir -p "$pf_target/.config/ghostty"
   ln -s "$rel_cl_ghostty" "$pf_target/.config/ghostty/config"
 
-  target="$pf_target"
-  profile="personal"
-  set_profile_packages "$profile"
-  load_selected_skills
-
+  dot_inspect "$scratch/pf-leg.out" legacy-config "$repo_dir" "$pf_target"
   legacy_hits=""
-  while IFS= read -r -d '' leg_rel; do
-    legacy_hits+="${leg_rel}|"
-  done < <(list_legacy_config_links_nul "$repo_dir")
+  while IFS= read -r -d '' leg_rel; do legacy_hits+="${leg_rel}|"; done < "$scratch/pf-leg.out"
   [[ "$legacy_hits" == *".gitconfig|"* && "$legacy_hits" == *".zshrc|"* ]]
 
+  dot_inspect "$scratch/pf-blk.out" preflight "$repo_dir" "$pf_target" personal 1
   blocker_summary=""
   nvim_anc_count=0
   while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' detail; do
     blocker_summary+="${kind}:${rel}|"
-    [[ "$kind:$rel" == "parent_symlink:.config/nvim" ]] && nvim_anc_count=$((nvim_anc_count + 1))
-  done < <(collect_preflight_blockers_nul 1)
+    if [[ "$kind:$rel" == "parent_symlink:.config/nvim" ]]; then nvim_anc_count=$((nvim_anc_count + 1)); fi
+  done < "$scratch/pf-blk.out"
   [[ "$blocker_summary" == *"legacy:.zshrc|"* ]]
   [[ "$blocker_summary" == *"other_profile:.config/ghostty/config|"* ]]
   [[ "$blocker_summary" == *"conflict_file:.ideavimrc|"* ]]
   [[ "$blocker_summary" == *"conflict_dir:.claude/skills/handoffs|"* ]]
   [[ $nvim_anc_count -eq 1 ]]
+
+  # Compatibility symlinks dot-{init,update,doctor,migrate,export} -> dot dispatch properly.
+  for alias_cmd in init update doctor migrate export; do
+    [[ -L "$repo_dir/dot/bin/dot-$alias_cmd" ]]
+    "$repo_dir/dot/bin/dot-$alias_cmd" --help | grep -qF "Usage: dot $alias_cmd"
+  done
 )
 printf 'Passed shared profile and preflight checks\n'
 
@@ -1443,46 +1432,14 @@ if command -v python3 >/dev/null 2>&1; then
   pty_home="$scratch/init-pty-home"
   mkdir -p "$pty_home"
   printf 'old-local\n' > "$pty_home/.zshrc"
-  python3 - "$dot" "$pty_home" "$init_stubs:$PATH" <<'PY'
-import os, pty, select, subprocess, sys, time
-dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
-master, slave = pty.openpty()
-env = dict(os.environ, HOME=home, PATH=path)
-p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
-os.close(slave)
-buf = b''
-sent = set()
-deadline = time.time() + 20
-while time.time() < deadline:
-    r, _, _ = select.select([master], [], [], 0.1)
-    if r:
-        try:
-            chunk = os.read(master, 4096)
-        except OSError:
-            break
-        if not chunk:
-            break
-        buf += chunk
-        if b'[y/N]' in buf and 'bk' not in sent:
-            os.write(master, b'y\n'); sent.add('bk')
-        if b'[personal/work/both/skip]' in buf and 'mode' not in sent:
-            os.write(master, b'both\n'); sent.add('mode')
-        if b'Personal Git user.name:' in buf and 'pn' not in sent:
-            os.write(master, b'Fixture Personal\n'); sent.add('pn')
-        if b'Personal Git user.email:' in buf and 'pe' not in sent:
-            os.write(master, b'personal@fixture.test\n'); sent.add('pe')
-        if b'Work Git user.name:' in buf and 'wn' not in sent:
-            os.write(master, b'Fixture Work\n'); sent.add('wn')
-        if b'Work Git user.email:' in buf and 'we' not in sent:
-            os.write(master, b'work@fixture.test\n'); sent.add('we')
-    if p.poll() is not None:
-        break
-os.close(master)
-rc = p.wait(timeout=5)
-if rc != 0:
-    sys.stderr.write(buf.decode('utf-8', 'replace'))
-    sys.exit(rc)
-PY
+  python3 "$pty_driver" --env "HOME=$pty_home" --env "PATH=$init_stubs:$PATH" \
+    --reply '[y/N]=y' \
+    --reply '[personal/work/both/skip]=both' \
+    --reply 'Personal Git user.name:=Fixture Personal' \
+    --reply 'Personal Git user.email:=personal@fixture.test' \
+    --reply 'Work Git user.name:=Fixture Work' \
+    --reply 'Work Git user.email:=work@fixture.test' \
+    -- "$dot" init client --skip-packages >/dev/null
   [[ -f "$pty_home/.gitconfig" && ! -L "$pty_home/.gitconfig" ]]
   grep -qF 'personal@fixture.test' "$pty_home/.config/git/personal.inc"
   grep -qF 'work@fixture.test' "$pty_home/.config/git/work.inc"
@@ -1490,138 +1447,41 @@ PY
   # EOF mid-Git prompt leaves zero Git files written.
   pty_eof="$scratch/init-pty-eof"
   mkdir -p "$pty_eof"
-  python3 - "$dot" "$pty_eof" "$init_stubs:$PATH" <<'PY'
-import os, pty, select, subprocess, sys, time
-dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
-master, slave = pty.openpty()
-env = dict(os.environ, HOME=home, PATH=path)
-p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
-os.close(slave)
-buf = b''
-sent = set()
-deadline = time.time() + 20
-while time.time() < deadline:
-    r, _, _ = select.select([master], [], [], 0.1)
-    if r:
-        try:
-            chunk = os.read(master, 4096)
-        except OSError:
-            break
-        if not chunk:
-            break
-        buf += chunk
-        if b'[personal/work/both/skip]' in buf and 'mode' not in sent:
-            os.write(master, b'personal\n'); sent.add('mode')
-        if b'Personal Git user.name:' in buf and 'eof' not in sent:
-            os.write(master, b'Partial Name\n\x04\x04'); sent.add('eof')
-    if p.poll() is not None:
-        break
-os.close(master)
-rc = p.wait(timeout=5)
-if rc != 0:
-    sys.stderr.write(buf.decode('utf-8', 'replace'))
-    sys.exit(rc)
-PY
+  python3 "$pty_driver" --env "HOME=$pty_eof" --env "PATH=$init_stubs:$PATH" \
+    --reply '[personal/work/both/skip]=personal' \
+    --reply 'Personal Git user.name:=Partial Name' \
+    --eof-after 'Personal Git user.email:' \
+    -- "$dot" init client --skip-packages >/dev/null
   [[ ! -e "$pty_eof/.gitconfig" && ! -e "$pty_eof/.config/git/personal.inc" ]]
 
-  # Existing directory at personal.inc must be rejected before creating ~/.gitconfig; missing git fallback quotes '#' safely.
+  # Existing directory at personal.inc must be rejected before creating ~/.gitconfig.
   pty_dirfrag="$scratch/init-pty-dirfrag"
   mkdir -p "$pty_dirfrag/.config/git/personal.inc"
-  python3 - "$dot" "$pty_dirfrag" "$init_stubs:$PATH" <<'PY'
-import os, pty, select, subprocess, sys, time
-dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
-master, slave = pty.openpty()
-env = dict(os.environ, HOME=home, PATH=path)
-p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
-os.close(slave)
-buf = b''
-sent = set()
-deadline = time.time() + 20
-while time.time() < deadline:
-    r, _, _ = select.select([master], [], [], 0.1)
-    if r:
-        try: chunk = os.read(master, 4096)
-        except OSError: break
-        if not chunk: break
-        buf += chunk
-        if b'[personal/work/both/skip]' in buf and 'm' not in sent:
-            os.write(master, b'personal\n'); sent.add('m')
-    if p.poll() is not None: break
-os.close(master)
-rc = p.wait(timeout=5)
-if rc != 0:
-    sys.stderr.write(buf.decode('utf-8', 'replace')); sys.exit(rc)
-PY
+  python3 "$pty_driver" --env "HOME=$pty_dirfrag" --env "PATH=$init_stubs:$PATH" \
+    --reply '[personal/work/both/skip]=personal' \
+    -- "$dot" init client --skip-packages >/dev/null
   [[ ! -e "$pty_dirfrag/.gitconfig" ]]
 
+  # Missing git fallback safely quotes leading '-', '#', quotes, and backslashes.
   pty_nogit_bin="$scratch/init-pty-nogit-bin"
   pty_nogit_home="$scratch/init-pty-nogit-home"
-  mkdir -p "$pty_nogit_bin" "$pty_nogit_home"
-  for tool in bash env stow perl find awk grep rm mv mktemp mkdir cp ln chmod readlink dirname basename date; do
-    real_tool="$(command -v "$tool" 2>/dev/null || true)"
-    [[ -n "$real_tool" ]] && ln -s "$real_tool" "$pty_nogit_bin/$tool"
-  done
+  mkdir -p "$pty_nogit_home"
+  make_tool_bin "$pty_nogit_bin" bash env stow perl find awk grep rm mv mktemp mkdir cp ln chmod readlink dirname basename date
   cp "$init_stubs/uname" "$pty_nogit_bin/uname"
-  python3 - "$dot" "$pty_nogit_home" "$pty_nogit_bin" <<'PY'
-import os, pty, select, subprocess, sys, time
-dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
-master, slave = pty.openpty()
-env = dict(os.environ, HOME=home, PATH=path)
-p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
-os.close(slave)
-buf = b''
-sent = set()
-deadline = time.time() + 20
-while time.time() < deadline:
-    r, _, _ = select.select([master], [], [], 0.1)
-    if r:
-        try: chunk = os.read(master, 4096)
-        except OSError: break
-        if not chunk: break
-        buf += chunk
-        if b'[personal/work/both/skip]' in buf and 'm' not in sent:
-            os.write(master, b'personal\n'); sent.add('m')
-        if b'Personal Git user.name:' in buf and 'pn' not in sent:
-            os.write(master, b'-Carey #2\n'); sent.add('pn')
-        if b'Personal Git user.email:' in buf and 'pe' not in sent:
-            os.write(master, b'carey@fixture.test\n'); sent.add('pe')
-    if p.poll() is not None: break
-os.close(master)
-rc = p.wait(timeout=5)
-if rc != 0:
-    sys.stderr.write(buf.decode('utf-8', 'replace')); sys.exit(rc)
-PY
+  python3 "$pty_driver" --env "HOME=$pty_nogit_home" --env "PATH=$pty_nogit_bin" \
+    --reply '[personal/work/both/skip]=personal' \
+    --reply 'Personal Git user.name:=-Carey #2' \
+    --reply 'Personal Git user.email:=carey@fixture.test' \
+    -- "$dot" init client --skip-packages >/dev/null
   [[ "$(git config --file "$pty_nogit_home/.config/git/personal.inc" --get user.name)" == "-Carey #2" ]]
 
   # Without git, dot init must refuse to wire an unverified/invalid pre-existing fragment.
   pty_nogit_bad="$scratch/init-pty-nogit-bad"
   mkdir -p "$pty_nogit_bad/.config/git"
   printf '[invalid\n' > "$pty_nogit_bad/.config/git/personal.inc"
-  python3 - "$dot" "$pty_nogit_bad" "$pty_nogit_bin" <<'PY'
-import os, pty, select, subprocess, sys, time
-dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
-master, slave = pty.openpty()
-env = dict(os.environ, HOME=home, PATH=path)
-p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
-os.close(slave)
-buf = b''
-sent = set()
-deadline = time.time() + 20
-while time.time() < deadline:
-    r, _, _ = select.select([master], [], [], 0.1)
-    if r:
-        try: chunk = os.read(master, 4096)
-        except OSError: break
-        if not chunk: break
-        buf += chunk
-        if b'[personal/work/both/skip]' in buf and 'm' not in sent:
-            os.write(master, b'personal\n'); sent.add('m')
-    if p.poll() is not None: break
-os.close(master)
-rc = p.wait(timeout=5)
-if rc != 0:
-    sys.stderr.write(buf.decode('utf-8', 'replace')); sys.exit(rc)
-PY
+  python3 "$pty_driver" --env "HOME=$pty_nogit_bad" --env "PATH=$pty_nogit_bin" \
+    --reply '[personal/work/both/skip]=personal' \
+    -- "$dot" init client --skip-packages >/dev/null
   [[ ! -e "$pty_nogit_bad/.gitconfig" ]]
 fi
 
@@ -1680,8 +1540,6 @@ done
 git init --bare -q "$up_bare"
 git clone -q "$up_bare" "$up_work"
 mkdir -p \
-  "$up_work/dot/bin" \
-  "$up_work/dot/lib" \
   "$up_work/home/common/.config/dotfiles" \
   "$up_work/home/common/.config/app" \
   "$up_work/home/client" \
@@ -1691,9 +1549,7 @@ mkdir -p \
   "$up_work/skills/simplification" \
   "$up_work/packages" \
   "$up_work/examples/git"
-cp "$repo_dir"/dot/bin/dot "$repo_dir"/dot/bin/dot-init "$repo_dir"/dot/bin/dot-update "$repo_dir"/dot/bin/dot-doctor "$up_work/dot/bin/"
-cp "$repo_dir"/dot/lib/*.sh "$up_work/dot/lib/"
-chmod +x "$up_work"/dot/bin/*
+copy_dot_runtime "$repo_dir" "$up_work"
 cp "$repo_dir/home/common/.config/dotfiles/git.inc" "$up_work/home/common/.config/dotfiles/git.inc"
 cp "$repo_dir/packages/Brewfile.client" "$up_work/packages/Brewfile.client"
 cp "$repo_dir/examples/git/gitconfig.personal" "$up_work/examples/git/gitconfig.personal"
@@ -1892,9 +1748,8 @@ git -C "$up_work" branch -qD feat-del
 # 16g-dangling. Dangling .git symlink must fail closed rather than falling back to non-checkout.
 up_dangling="$scratch/up-dangling"
 up_dangling_home="$scratch/up-dangling-home"
-mkdir -p "$up_dangling/dot/bin" "$up_dangling/dot/lib" "$up_dangling/home/common" "$up_dangling/home/client" "$up_dangling/skills" "$up_dangling_home"
-cp "$repo_dir/dot/bin/"{dot,dot-update,dot-doctor} "$up_dangling/dot/bin/"
-cp "$repo_dir/dot/lib/"*.sh "$up_dangling/dot/lib/"
+mkdir -p "$up_dangling/home/common" "$up_dangling/home/client" "$up_dangling/skills" "$up_dangling_home"
+copy_dot_runtime "$repo_dir" "$up_dangling"
 printf 'dangling-client\n' > "$up_dangling/home/client/.zshrc"
 ln -s "$scratch/no-such-git-meta" "$up_dangling/.git"
 if HOME="$up_dangling_home" PATH="$up_stubs:$PATH" "$up_dangling/dot/bin/dot" update client --skip-packages >/dev/null 2>&1; then
@@ -1928,3 +1783,41 @@ if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-p
   exit 1
 fi
 printf 'Passed dot update checks\n'
+
+# 17. terminal-output.sh: TTY colors, NO_COLOR (even NO_COLOR=0), per-FD stderr check, literal backslashes.
+(
+  # shellcheck source=../lib/terminal-output.sh
+  source "$repo_dir/dot/lib/terminal-output.sh"
+
+  # Non-TTY stdout/stderr emit plain ASCII labels with zero ANSI escapes and literal backslashes.
+  plain_out="$(print_ok 'path\nliteral')"
+  [[ "$plain_out" == '[ok]   path\nliteral' ]]
+  if printf '%s' "$plain_out" | grep -q $'\033'; then
+    printf 'Expected no ANSI escapes on non-TTY stdout.\n' >&2; exit 1
+  fi
+  plain_err="$(print_err 'err\tliteral' 2>&1 >/dev/null)"
+  [[ "$plain_err" == 'err\tliteral' ]]
+
+  if command -v python3 >/dev/null 2>&1; then
+    # Real PTY emits ANSI colors and glyphs when NO_COLOR is unset.
+    tty_out="$(python3 "$pty_driver" --env "NO_COLOR=" -- bash -c 'source "$1"; print_ok "okmsg"; print_warn "warnmsg"; print_fail "failmsg"; print_err "errmsg"' _ "$repo_dir/dot/lib/terminal-output.sh")"
+    grep -qF $'\033[0;32m' <<< "$tty_out"
+    grep -qF $'\033[0;33m' <<< "$tty_out"
+    grep -qF $'\033[0;31m' <<< "$tty_out"
+
+    # NO_COLOR=0 (any non-empty value) disables all ANSI escapes even on a TTY.
+    nc_out="$(python3 "$pty_driver" --env "NO_COLOR=0" -- bash -c 'source "$1"; print_header "hdr"; print_ok "okmsg"; print_err "errmsg"' _ "$repo_dir/dot/lib/terminal-output.sh")"
+    if printf '%s' "$nc_out" | grep -q $'\033'; then
+      printf 'Expected NO_COLOR=0 to disable ANSI escapes on a TTY.\n' >&2; exit 1
+    fi
+    grep -qF '[ok]   okmsg' <<< "$nc_out"
+
+    # Redirecting stdout to /dev/null on a PTY still colors stderr; redirecting stderr strips ANSI.
+    err_only="$(python3 "$pty_driver" --env "NO_COLOR=" -- bash -c 'source "$1"; print_ok "gone" >/dev/null; print_err "tty-err"' _ "$repo_dir/dot/lib/terminal-output.sh")"
+    grep -qF $'\033[0;31m' <<< "$err_only"
+    err_file="$scratch/stderr-plain.txt"
+    python3 "$pty_driver" --env "NO_COLOR=" -- bash -c 'source "$1"; print_err "file-err" 2>"$2"' _ "$repo_dir/dot/lib/terminal-output.sh" "$err_file" >/dev/null
+    [[ "$(cat "$err_file")" == "file-err" ]]
+  fi
+)
+printf 'Passed terminal output color checks\n'

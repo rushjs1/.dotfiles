@@ -7,15 +7,23 @@ GNU Stow links configuration files from `home/` into your home directory. `dot/b
 ```text
 ~/.dotfiles/
 	dot/
-		bin/dot               # main CLI entrypoint
-		bin/dot-init          # idempotent new-machine bootstrap, conflict backup, and Git setup
-		bin/dot-update        # fast-forward pull, package refresh, restow, and post-update doctor
-		bin/dot-doctor        # read-only health check for links, skills, Git identity, and tools
-		bin/dot-migrate       # one-time migration helper for legacy symlinks
-		bin/dot-export        # writes the client profile into a standalone repository
-		lib/path.sh           # shared path and symlink ownership checks
-		lib/profile.sh        # shared OS/profile detection, legacy matching, and preflight checks
-		tests/stow            # automated Stow, CLI, Git, Zsh, skill, installer, and Neovim tests
+		bin/dot               # main CLI entrypoint (plus dot-* compatibility symlinks)
+		commands/
+			init.sh           # idempotent new-machine bootstrap, conflict backup, and Git setup
+			update.sh         # fast-forward pull, package refresh, restow, and post-update doctor
+			doctor.sh         # read-only health check for links, skills, Git identity, and tools
+			stow.sh           # isolated GNU Stow and four-root skill linking (stow/restow/unstow)
+			migrate.sh        # one-time migration helper for legacy symlinks
+			export.sh         # writes the client profile into a standalone repository
+		lib/
+			terminal-output.sh # TTY/NO_COLOR-aware colored status glyphs and prompts
+			cli.sh            # shared path, quoting, flag parsing, and usage helpers
+			profile.sh        # OS detection and stateless profile resolution
+			platform.sh       # Homebrew discovery, package install/refresh, and font cache
+			git-health.sh     # isolated non-repo Git inspection for dot doctor
+			git-identity.sh   # staged interactive local Git identity setup for dot init
+			inspect.pl        # batched single-process ownership, legacy, and preflight inspector
+		tests/stow            # automated Stow, CLI, Git, Zsh, skill, color, and Neovim tests
 	home/
 		common/               # shared IdeaVim, Herdr, Zsh theme, Git fragment, shared Neovim
 		full/                 # personal Mac & Omarchy shell, WezTerm, Ghostty, full Neovim overlay
