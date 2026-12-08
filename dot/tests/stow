@@ -1091,3 +1091,119 @@ printf 'Passed client export checks\n'
   [[ $nvim_anc_count -eq 1 ]]
 )
 printf 'Passed shared profile and preflight checks\n'
+
+# 14. dot doctor: read-only diagnostics, target-scoped Git checks, mixed profiles, and PATH shadowing.
+doc_stubs="$scratch/doc-stubs"
+mkdir -p "$doc_stubs"
+for tool in stow git zsh nvim; do
+  real_tool="$(command -v "$tool" 2>/dev/null || true)"
+  if [[ -n "$real_tool" ]]; then
+    ln -s "$real_tool" "$doc_stubs/$tool"
+  else
+    printf '#!/bin/sh\nexit 0\n' > "$doc_stubs/$tool"
+    chmod +x "$doc_stubs/$tool"
+  fi
+done
+
+# Healthy stowed home with local Git identity and dot on PATH passes (exit 0).
+doc_ok="$scratch/doc-ok"
+mkdir -p "$doc_ok/.config/git"
+"$dot" stow personal --target "$doc_ok"
+cp "$repo_dir/examples/git/gitconfig.personal" "$doc_ok/.gitconfig"
+cat > "$doc_ok/.config/git/personal.inc" <<'EOF'
+[user]
+	name = Doctor Fixture
+	email = doctor@example.test
+EOF
+doc_out="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+grep -qF '[ok]   Config links:' <<< "$doc_out"
+grep -qF '[ok]   Agent skills:' <<< "$doc_out"
+grep -qF '[ok]   Shared Git fragment (~/.config/dotfiles/git.inc) actively included by Git' <<< "$doc_out"
+grep -qF 'Doctor Fixture <doctor@example.test>' <<< "$doc_out"
+grep -qF "'dot' on PATH resolves to this checkout" <<< "$doc_out"
+
+# Graphviz / foreign 'dot' binary shadowing on PATH produces an explicit warning.
+doc_gv="$scratch/doc-graphviz"
+mkdir -p "$doc_gv"
+printf '#!/bin/sh\necho graphviz\n' > "$doc_gv/dot"
+chmod +x "$doc_gv/dot"
+doc_gv_out="$(PATH="$doc_gv:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+grep -qF "Graphviz also provides 'dot'" <<< "$doc_gv_out"
+
+# Missing ~/.gitconfig warns (exit 0 when links/tools are healthy); never reads caller's repo identity!
+doc_caller_repo="$scratch/doc-caller-repo"
+mkdir -p "$doc_caller_repo"
+git -C "$doc_caller_repo" init -q
+git -C "$doc_caller_repo" config user.name 'Caller Repo'
+git -C "$doc_caller_repo" config user.email 'caller@repo.invalid'
+rm -f "$doc_ok/.gitconfig"
+doc_nogit_out="$(cd "$doc_caller_repo" && PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+grep -qF '[warn] Local ~/.gitconfig not found' <<< "$doc_nogit_out"
+! grep -qF 'caller@repo.invalid' <<< "$doc_nogit_out"
+
+# Conditional-only includeIf ~/.gitconfig reports info (not failure) outside work repos.
+cat > "$doc_ok/.gitconfig" <<'EOF'
+[include]
+	path = ~/.config/dotfiles/git.inc
+
+[includeIf "gitdir:~/work/"]
+	path = ~/.config/git/work.inc
+EOF
+doc_cond_out="$(cd "$doc_caller_repo" && PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+grep -qF '[info] No default Git identity outside conditional roots' <<< "$doc_cond_out"
+! grep -qF 'caller@repo.invalid' <<< "$doc_cond_out"
+
+# Malformed ~/.gitconfig fails doctor.
+printf '[user\n\tbroken\n' > "$doc_ok/.gitconfig"
+if doc_badgit="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
+  printf 'Expected malformed ~/.gitconfig to fail dot doctor.\n' >&2
+  exit 1
+fi
+grep -qF '[fail] Malformed Git configuration' <<< "$doc_badgit"
+
+# Repo-symlinked ~/.gitconfig fails doctor with migrate guidance.
+rm -f "$doc_ok/.gitconfig"
+ln -s "$repo_dir/.gitconfig" "$doc_ok/.gitconfig"
+if doc_symgit="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
+  printf 'Expected repo-symlinked ~/.gitconfig to fail dot doctor.\n' >&2
+  exit 1
+fi
+grep -qF '[fail] ~/.gitconfig is a symlink into this repository' <<< "$doc_symgit"
+grep -qF 'dot/bin/dot migrate --apply' <<< "$doc_symgit"
+
+# Read-only guarantee on empty target + missing links fail cleanly without creating files.
+doc_empty="$scratch/doc-empty"
+mkdir -p "$doc_empty"
+if doc_empty_out="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor client --target "$doc_empty" 2>&1)"; then
+  printf 'Expected empty target to fail dot doctor.\n' >&2
+  exit 1
+fi
+[[ -z "$(ls -A "$doc_empty")" ]]
+grep -qF '[fail] Missing' <<< "$doc_empty_out"
+
+# Mixed profile links fail doctor cleanly.
+doc_mix="$scratch/doc-mix"
+mkdir -p "$doc_mix"
+"$dot" stow personal --target "$doc_mix"
+rm -f "$doc_mix/.zshrc"
+rel_cl_z="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/client/.zshrc" "$doc_mix")"
+ln -s "$rel_cl_z" "$doc_mix/.zshrc"
+if doc_mix_out="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_mix" 2>&1)"; then
+  printf 'Expected mixed profile links to fail dot doctor.\n' >&2
+  exit 1
+fi
+grep -qF '[fail] Mixed profile links detected' <<< "$doc_mix_out"
+
+# Missing required tool (stow) fails doctor without crashing.
+doc_nostow="$scratch/doc-nostow"
+mkdir -p "$doc_nostow"
+for tool in bash env git zsh nvim perl find awk grep rm mv mktemp uname readlink dirname basename; do
+  real_tool="$(command -v "$tool" 2>/dev/null || true)"
+  [[ -n "$real_tool" ]] && ln -s "$real_tool" "$doc_nostow/$tool"
+done
+if doc_ns_out="$(PATH="$doc_nostow" "$dot" doctor client --target "$doc_empty" 2>&1)"; then
+  printf 'Expected missing stow to fail dot doctor.\n' >&2
+  exit 1
+fi
+grep -qF '[fail] Required tool missing: stow' <<< "$doc_ns_out"
+printf 'Passed dot doctor checks\n'
