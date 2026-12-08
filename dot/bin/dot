@@ -16,6 +16,7 @@ source "$script_dir/../lib/profile.sh"
 usage() {
   cat <<'EOF'
 Usage: dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]
+       dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]
        dot doctor [personal|omarchy|client] [--target DIR]
        dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]
        dot migrate [--apply] [--target DIR] [--from DIR]
@@ -145,6 +146,10 @@ case "$1" in
   init)
     shift
     exec "$script_dir/dot-init" "$@"
+    ;;
+  update)
+    shift
+    exec "$script_dir/dot-update" "$@"
     ;;
   doctor)
     shift

@@ -1,0 +1,322 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${BASH_SOURCE[0]}" in
+  */*) script_dir_arg="${BASH_SOURCE[0]%/*}" ;;
+  *) script_dir_arg="." ;;
+esac
+[[ -n "$script_dir_arg" ]] || script_dir_arg="/"
+script_dir="$(CDPATH= cd -- "$script_dir_arg" && pwd -P && printf x)"
+script_dir="${script_dir%$'\nx'}"
+# shellcheck source=../lib/path.sh
+source "$script_dir/../lib/path.sh"
+# shellcheck source=../lib/profile.sh
+source "$script_dir/../lib/profile.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]
+EOF
+}
+
+explicit_profile=""
+skip_pull=0
+skip_packages=0
+dry_run=0
+target_arg="$HOME"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    help|--help|-h)
+      usage
+      exit 0
+      ;;
+    --skip-pull)
+      skip_pull=1
+      shift
+      ;;
+    --skip-packages)
+      skip_packages=1
+      shift
+      ;;
+    --dry-run|-n)
+      dry_run=1
+      shift
+      ;;
+    --target)
+      if [[ $# -lt 2 ]]; then
+        printf 'Missing directory for --target\n' >&2
+        exit 2
+      fi
+      target_arg="$2"
+      shift 2
+      ;;
+    --target=*)
+      target_arg="${1#--target=}"
+      shift
+      ;;
+    -*)
+      printf 'Unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      if [[ -n "$explicit_profile" ]]; then
+        printf 'Unexpected argument: %s\n' "$1" >&2
+        usage >&2
+        exit 2
+      fi
+      explicit_profile="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ ! -d "$target_arg" ]]; then
+  printf 'Target must be an existing directory: %s\n' "$target_arg" >&2
+  exit 2
+fi
+
+repo_dir="$(CDPATH= cd -- "$script_dir/../.." && pwd -P && printf x)"
+repo_dir="${repo_dir%$'\nx'}"
+target="$(CDPATH= cd -- "$target_arg" && pwd -P && printf x)"
+target="${target%$'\nx'}"
+target_flag="$(format_target_flag "$target")"
+
+alt_target=0
+if is_alternate_target "$target"; then
+  alt_target=1
+fi
+
+load_extra_roots
+resolve_host_profile "$explicit_profile"
+profile="$RESOLVED_PROFILE"
+set_profile_packages "$profile"
+load_selected_skills
+
+print_prospective_links() {
+  local pkg pkg_root src rel dest expected root name
+  for pkg in "${packages[@]}"; do
+    pkg_root="$repo_dir/home/$pkg"
+    while IFS= read -r -d '' src; do
+      rel="${src#"$pkg_root"/}"
+      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
+      dest="$target/$rel"
+      expected="$repo_dir/home/$pkg/$rel"
+      if ! link_points_to "$dest" "$expected" 1; then
+        printf 'LINK: %s => %s\n' "$rel" "$expected"
+      fi
+    done < <(find "$pkg_root" \( -type f -o -type l \) -print0)
+  done
+
+  for root in "${SKILL_ROOTS[@]}"; do
+    for name in "${selected_skills[@]+"${selected_skills[@]}"}"; do
+      expected="$repo_dir/skills/$name"
+      if ! is_owned_skill_link "$root" "$name"; then
+        printf 'LINK: %s/%s => %s\n' "$root" "$name" "$expected"
+      fi
+    done
+  done
+}
+
+# 1. Pull latest dotfiles changes (fast-forward only, strict dirty check).
+head_advanced=0
+new_head=""
+if ((skip_pull)); then
+  printf '[skip] Skipping git pull (--skip-pull)\n'
+else
+  if ! command -v git >/dev/null 2>&1; then
+    printf 'git is required to update the repository. Install git or pass --skip-pull.\n' >&2
+    exit 1
+  fi
+
+  top_raw="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null && printf x || true)"
+  top_raw="${top_raw%$'\nx'}"
+  top_dir=""
+  if [[ -n "$top_raw" ]]; then
+    top_dir="$(CDPATH= cd -- "$top_raw" && pwd -P && printf x)"
+    top_dir="${top_dir%$'\nx'}"
+  fi
+  if [[ -z "$top_dir" || "$top_dir" != "$repo_dir" ]]; then
+    printf '[warn] %s is not the root of a Git checkout; skipping pull and refreshing from local files\n' "$repo_dir"
+  else
+    git_status=""
+    if ! git_status="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" status --porcelain --untracked-files=normal 2>&1)"; then
+      printf 'Failed to inspect Git status in %s:\n%s\n' "$repo_dir" "$git_status" >&2
+      exit 1
+    fi
+    if [[ -n "$git_status" ]]; then
+      printf 'Dotfiles repository has uncommitted or untracked changes in %s:\n' "$repo_dir" >&2
+      printf '%s\n' "$git_status" >&2
+      printf 'Commit or stash them, or rerun with: dot/bin/dot update %s --skip-pull%s\n' "$profile" "$target_flag" >&2
+      exit 1
+    fi
+
+    branch_ref="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" symbolic-ref -q HEAD 2>/dev/null || true)"
+    upstream_ref=""
+    if [[ -n "$branch_ref" ]]; then
+      upstream_ref="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
+    fi
+
+    if [[ -z "$branch_ref" || -z "$upstream_ref" ]]; then
+      printf '[warn] Detached HEAD or no upstream tracking branch; skipping pull and refreshing local checkout\n'
+    elif ((dry_run)); then
+      printf '[plan] Would run: git -C %s pull --ff-only\n' "$repo_dir"
+    else
+      old_head="$(git -C "$repo_dir" rev-parse HEAD)"
+      printf '[step] Updating dotfiles checkout (git pull --ff-only)\n'
+      if ! git -C "$repo_dir" pull --ff-only; then
+        printf 'git pull --ff-only failed (diverged history or remote error). Resolve Git state or rerun with --skip-pull.\n' >&2
+        exit 1
+      fi
+      new_head="$(git -C "$repo_dir" rev-parse HEAD)"
+      if [[ "$new_head" != "$old_head" ]]; then
+        head_advanced=1
+        printf '[ok]   Updated checkout: %s -> %s\n' "${old_head:0:7}" "${new_head:0:7}"
+      else
+        printf '[ok]   Checkout already up to date (%s)\n' "${new_head:0:7}"
+      fi
+      # Reload managed roots and canonical skills after pulling new commits.
+      load_extra_roots
+      load_selected_skills
+    fi
+  fi
+fi
+
+# 2. Repeat preflight AFTER pull and BEFORE packages or restow.
+legacy_links=()
+while IFS= read -r -d '' leg_rel; do
+  legacy_links+=("$leg_rel")
+done < <(list_legacy_config_links_nul "$repo_dir")
+
+blocker_kinds=()
+blocker_rels=()
+blocker_details=()
+while IFS= read -r -d '' b_kind && IFS= read -r -d '' b_rel && IFS= read -r -d '' b_detail; do
+  blocker_kinds+=("$b_kind")
+  blocker_rels+=("$b_rel")
+  blocker_details+=("$b_detail")
+done < <(collect_preflight_blockers_nul 1)
+
+if [[ ${#legacy_links[@]} -gt 0 || ${#blocker_kinds[@]} -gt 0 ]]; then
+  if ((head_advanced)); then
+    printf 'Checkout advanced to %s, but conflicts block updating %s (target was left untouched):\n' \
+      "${new_head:0:7}" "$target" >&2
+  else
+    printf 'Conflicts block updating %s (target was left untouched):\n' "$target" >&2
+  fi
+
+  for leg_rel in "${legacy_links[@]+"${legacy_links[@]}"}"; do
+    printf '  Legacy symlink: %s -> %s\n' "$leg_rel" "$(readlink "$target/$leg_rel")" >&2
+  done
+
+  only_backupable=1
+  [[ ${#legacy_links[@]} -gt 0 ]] && only_backupable=0
+  idx=0
+  while [[ $idx -lt ${#blocker_kinds[@]} ]]; do
+    b_kind="${blocker_kinds[$idx]}"
+    msg="$(format_preflight_blocker "$b_kind" "${blocker_rels[$idx]}" "${blocker_details[$idx]}")"
+    printf '  %s\n' "$msg" >&2
+    case "$b_kind" in
+      conflict_file|conflict_symlink|parent_file|parent_symlink) ;;
+      *) only_backupable=0 ;;
+    esac
+    idx=$((idx + 1))
+  done
+
+  if [[ ${#legacy_links[@]} -gt 0 ]]; then
+    printf 'Run dot/bin/dot migrate --apply%s, then rerun dot/bin/dot update.\n' "$target_flag" >&2
+  elif ((only_backupable)); then
+    printf 'Move conflicting paths aside or run: dot/bin/dot init %s --backup-conflicts%s\n' "$profile" "$target_flag" >&2
+  else
+    printf 'Resolve the conflicts above, then rerun dot/bin/dot update.\n' >&2
+  fi
+
+  if ((dry_run == 0)); then
+    printf '\n'
+    "$script_dir/dot-doctor" "$profile" --target "$target" || true
+  fi
+  exit 1
+fi
+
+# 3. Refresh platform packages.
+bundle_failed=0
+if ((alt_target)); then
+  printf '[skip] Alternate --target specified (%s); skipping host package and font cache steps\n' "$target"
+elif ((skip_packages)); then
+  printf '[skip] Skipping platform package refresh (--skip-packages)\n'
+elif ((dry_run)); then
+  if [[ "$profile" == "omarchy" ]]; then
+    printf '[plan] Would run: omarchy pkg add stow omarchy-zsh zsh-autosuggestions\n'
+  else
+    printf '[plan] Would run: brew bundle --no-upgrade --file=%s/packages/Brewfile.%s\n' "$repo_dir" "$profile"
+  fi
+else
+  if [[ "$profile" == "omarchy" ]]; then
+    if ! command -v omarchy >/dev/null 2>&1; then
+      printf 'omarchy command not found on PATH; pass --skip-packages to refresh links only.\n' >&2
+      exit 1
+    fi
+    printf '[step] Refreshing Omarchy packages\n'
+    omarchy pkg add stow omarchy-zsh zsh-autosuggestions
+  else
+    ensure_brew_on_path
+    if ! command -v brew >/dev/null 2>&1; then
+      printf 'Homebrew is not installed. Install it from https://brew.sh or pass --skip-packages.\n' >&2
+      exit 1
+    fi
+    printf '[step] Refreshing Homebrew packages (%s)\n' "$profile"
+    brew bundle --no-upgrade --file="$repo_dir/packages/Brewfile.$profile" || bundle_failed=1
+  fi
+fi
+
+# 4. Check GNU Stow prerequisite.
+if ! command -v stow >/dev/null 2>&1; then
+  if ((dry_run && skip_packages == 0 && alt_target == 0)); then
+    printf '[plan] GNU Stow is not installed yet (pending package step); showing prospective links\n'
+    print_prospective_links
+    printf 'Dry run complete (no files changed)\n'
+    exit 0
+  fi
+  printf 'GNU Stow is required (unmet prerequisite). Install stow and rerun.\n' >&2
+  exit 1
+fi
+
+# 5. Restow configs and skills (plus font cache on Omarchy host).
+if ((dry_run)); then
+  "$script_dir/dot" restow "$profile" --dry-run --target "$target"
+  printf 'Dry run complete (no files changed)\n'
+  exit 0
+fi
+
+printf '[step] Refreshing %s links (dot restow)\n' "$profile"
+restow_failed=0
+"$script_dir/dot" restow "$profile" --target "$target" || restow_failed=1
+
+if ((alt_target == 0 && restow_failed == 0)) && [[ "$profile" == "omarchy" ]]; then
+  if command -v fc-cache >/dev/null 2>&1; then
+    fc-cache "$target/.local/share/fonts"
+  else
+    printf '[warn] fc-cache not found on PATH; skipping font cache refresh\n'
+  fi
+fi
+
+# 6. Post-update health check (propagates doctor failures while preserving earlier errors).
+printf '[step] Running post-update dot doctor\n'
+doctor_failed=0
+"$script_dir/dot-doctor" "$profile" --target "$target" || doctor_failed=1
+
+if ((bundle_failed)); then
+  printf 'Update encountered Homebrew package errors above.\n' >&2
+fi
+if ((restow_failed)); then
+  printf 'Update failed while restowing links.\n' >&2
+fi
+if ((doctor_failed)); then
+  printf 'Post-update dot doctor reported failures.\n' >&2
+fi
+if ((bundle_failed || restow_failed || doctor_failed)); then
+  exit 1
+fi
+
+printf '%s\n' 'Update completed'

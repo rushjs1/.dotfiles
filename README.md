@@ -1,17 +1,21 @@
 # Dotfiles
 
-GNU Stow links configuration files from `home/` into your home directory. `dot/bin/dot` selects the Stow packages and links canonical agent skills from `skills/`. `install.sh` installs platform packages and runs `dot restow`.
+GNU Stow links configuration files from `home/` into your home directory. `dot/bin/dot` is the main CLI (`init`, `update`, `doctor`, `stow`, `restow`, `unstow`, `migrate`, and `export`), and `install.sh` forwards directly to `dot init`.
 
 ## Repository layout
 
 ```text
 ~/.dotfiles/
 	dot/
-		bin/dot               # link, restow, unstow, migrate, and export entrypoint
+		bin/dot               # main CLI entrypoint
+		bin/dot-init          # idempotent new-machine bootstrap, conflict backup, and Git setup
+		bin/dot-update        # fast-forward pull, package refresh, restow, and post-update doctor
+		bin/dot-doctor        # read-only health check for links, skills, Git identity, and tools
 		bin/dot-migrate       # one-time migration helper for legacy symlinks
 		bin/dot-export        # writes the client profile into a standalone repository
 		lib/path.sh           # shared path and symlink ownership checks
-		tests/stow            # automated Stow, Git, Zsh, skill, installer, and Neovim tests
+		lib/profile.sh        # shared OS/profile detection, legacy matching, and preflight checks
+		tests/stow            # automated Stow, CLI, Git, Zsh, skill, installer, and Neovim tests
 	home/
 		common/               # shared IdeaVim, Herdr, Zsh theme, Git fragment, shared Neovim
 		full/                 # personal Mac & Omarchy shell, WezTerm, Ghostty, full Neovim overlay
@@ -23,7 +27,7 @@ GNU Stow links configuration files from `home/` into your home directory. `dot/b
 		Brewfile.client       # minimal client Mac dependencies
 	examples/git/             # local Git identity templates (personal, work, both)
 	exports/client/           # install.sh and README.md for the exported client repository
-	install.sh                # platform bootstrap wrapper
+	install.sh                # compatibility wrapper forwarding to dot/bin/dot init
 ```
 
 ## Profiles
@@ -68,23 +72,29 @@ Pass `--target DIR` to run any command against another directory, such as a temp
 
 `dot/bin/dot` runs GNU Stow inside an empty temporary directory with an isolated `HOME` so ambient `~/.stowrc` or `./.stowrc` files (including `--adopt`) cannot modify tracked files. Finder `.DS_Store` files are ignored. Existing regular files, foreign symlinks, and symlinked parent directories fail preflight before any file changes.
 
-## Bootstrap a new machine
+## Bootstrap, update, and verify a machine
 
-Run `./install.sh` to install packages and link the matching profile:
-
-```bash
-	./install.sh            # defaults to omarchy on Omarchy, personal on macOS
-	./install.sh client     # minimal Mac packages (Brewfile.client) and client links
-```
-
-On a fresh Omarchy installation, stock default files may already exist at paths this repository manages (such as `~/.config/ghostty/config`, `~/.config/hypr/bindings.lua`, `~/.config/hypr/input.lua`, and `~/.config/omarchy/shell.json`). `dot` refuses to overwrite existing files. Preview conflicts first and move aside any stock defaults you want replaced:
+Run `~/.dotfiles/dot/bin/dot init` (or `./install.sh`) to install packages, handle conflicting stock files safely, link the matching profile, and optionally configure your local `~/.gitconfig`:
 
 ```bash
-	dot/bin/dot stow omarchy --dry-run
-	backup="$HOME/.dotfiles-backups/stock-omarchy-$(date +%Y%m%d-%H%M%S)"
-	mkdir -p "$backup/.config/ghostty" "$backup/.config/hypr" "$backup/.config/omarchy"
-	# Move only the conflicting stock files you reviewed, then run ./install.sh.
+	~/.dotfiles/dot/bin/dot init                       # defaults to omarchy on Omarchy, personal on macOS
+	~/.dotfiles/dot/bin/dot init --backup-conflicts    # back up conflicting stock files before linking
+	~/.dotfiles/dot/bin/dot init client                # minimal Mac packages (Brewfile.client) and client links
+	~/.dotfiles/dot/bin/dot init --dry-run             # preview without changing any files
 ```
+
+After initialization on `personal` and `omarchy`, `~/.dotfiles/dot/bin` is prepended to `PATH` in Zsh (ahead of Graphviz `dot`), so new shells can run `dot` directly:
+
+```bash
+	dot doctor                  # read-only check of profile links, skills, Git identity, tools, and PATH
+	dot update                  # git pull --ff-only, refresh packages, restow, and run dot doctor
+	dot update --dry-run        # preview pull/package/link plan without mutating refs or files
+	dot update --skip-pull      # refresh packages and links from the current local checkout
+```
+
+On a fresh Omarchy installation, stock default files may already exist at paths this repository manages (such as `~/.config/ghostty/config`, `~/.config/hypr/bindings.lua`, `~/.config/hypr/input.lua`, and `~/.config/omarchy/shell.json`). `dot init` refuses to overwrite existing files: in an interactive terminal it prompts before backing them up to `~/.dotfiles-backups/init-conflicts-<timestamp>/`, and in non-interactive mode it exits without changes until you pass `--backup-conflicts` or move them aside manually. Existing directories at managed leaf paths and legacy pre-Stow symlinks always require manual review or `dot migrate --apply`.
+
+Passing `--target DIR` to `dot init` or `dot update` with a directory other than `$HOME` runs in settings-only mode and skips host package managers, NVM, Valet, and `fc-cache`.
 
 ## Update the client repository
 

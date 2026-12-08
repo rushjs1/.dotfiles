@@ -1475,3 +1475,182 @@ if command -v zsh >/dev/null 2>&1; then
   fi
 fi
 printf 'Passed dot init checks\n'
+
+# 16. dot update: bare-remote ff-only pull, upstream-introduced conflict, dirty refusal,
+#     detached/no-upstream warning, diverged refusal, dry-run lock/stow handling, and doctor propagation.
+up_bare="$scratch/up-remote.git"
+up_work="$scratch/up-work"
+up_push="$scratch/up-push"
+up_home="$scratch/up-home"
+up_stubs="$scratch/up-stubs"
+up_log="$scratch/up.log"
+mkdir -p "$up_stubs" "$up_home/.config/git"
+
+cat > "$up_stubs/uname" <<'EOF'
+#!/usr/bin/env bash
+printf 'Darwin\n'
+EOF
+cat > "$up_stubs/brew" <<EOF
+#!/usr/bin/env bash
+printf 'brew %s\n' "\$*" >> "$up_log"
+EOF
+chmod +x "$up_stubs/uname" "$up_stubs/brew"
+for tool in stow git zsh nvim; do
+  real_tool="$(command -v "$tool" 2>/dev/null || true)"
+  if [[ -n "$real_tool" ]]; then
+    ln -s "$real_tool" "$up_stubs/$tool"
+  else
+    printf '#!/bin/sh\nexit 0\n' > "$up_stubs/$tool"
+    chmod +x "$up_stubs/$tool"
+  fi
+done
+
+git init --bare -q "$up_bare"
+git clone -q "$up_bare" "$up_work"
+mkdir -p \
+  "$up_work/dot/bin" \
+  "$up_work/dot/lib" \
+  "$up_work/home/common/.config/dotfiles" \
+  "$up_work/home/common/.config/app" \
+  "$up_work/home/client" \
+  "$up_work/home/full" \
+  "$up_work/skills/handoffs" \
+  "$up_work/skills/incremental-commits" \
+  "$up_work/skills/simplification" \
+  "$up_work/packages" \
+  "$up_work/examples/git"
+cp "$repo_dir"/dot/bin/dot "$repo_dir"/dot/bin/dot-init "$repo_dir"/dot/bin/dot-update "$repo_dir"/dot/bin/dot-doctor "$up_work/dot/bin/"
+cp "$repo_dir"/dot/lib/*.sh "$up_work/dot/lib/"
+chmod +x "$up_work"/dot/bin/*
+cp "$repo_dir/home/common/.config/dotfiles/git.inc" "$up_work/home/common/.config/dotfiles/git.inc"
+cp "$repo_dir/packages/Brewfile.client" "$up_work/packages/Brewfile.client"
+cp "$repo_dir/examples/git/gitconfig.personal" "$up_work/examples/git/gitconfig.personal"
+printf 'old-app\n' > "$up_work/home/common/.config/app/old.conf"
+printf 'client-zsh\n' > "$up_work/home/client/.zshrc"
+printf 'full-zsh\n' > "$up_work/home/full/.zshrc"
+for sk in handoffs incremental-commits simplification; do
+  printf '# %s\n' "$sk" > "$up_work/skills/$sk/SKILL.md"
+done
+git -C "$up_work" add -A
+git -C "$up_work" -c user.name=t -c user.email=t@example.com commit -q -m initial
+up_branch="$(git -C "$up_work" rev-parse --abbrev-ref HEAD)"
+git -C "$up_work" push -q -u origin "$up_branch"
+git clone -q "$up_bare" "$up_push"
+
+# Initial install of client profile + valid local Git identity.
+HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" init client --skip-git >/dev/null
+cp "$up_work/examples/git/gitconfig.personal" "$up_home/.gitconfig"
+cat > "$up_home/.config/git/personal.inc" <<'EOF'
+[user]
+	name = Update Fixture
+	email = update@fixture.test
+EOF
+assert_linked_to "$up_home/.config/app/old.conf" "$up_work/home/common/.config/app/old.conf"
+
+# 16a. Dirty checkout refusal on BOTH live and --dry-run (even for untracked file under home/); --skip-pull overrides cleanly.
+printf 'stray\n' > "$up_work/home/common/untracked.txt"
+: > "$up_log"
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update >/dev/null 2>&1; then
+  printf 'Expected dot update to refuse dirty checkout.\n' >&2
+  exit 1
+fi
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --dry-run >/dev/null 2>&1; then
+  printf 'Expected dot update --dry-run to refuse dirty checkout.\n' >&2
+  exit 1
+fi
+[[ ! -s "$up_log" ]]
+dry_skip="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --dry-run)"
+grep -qF 'Skipping git pull (--skip-pull)' <<< "$dry_skip"
+rm -f "$up_work/home/common/untracked.txt"
+
+# 16b. Push a clean upstream commit (rename old.conf -> new.conf), check --dry-run does NOT fetch, then live update succeeds.
+git -C "$up_push" mv home/common/.config/app/old.conf home/common/.config/app/new.conf
+git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'rename app config'
+git -C "$up_push" push -q origin "$up_branch"
+
+pre_head="$(git -C "$up_work" rev-parse HEAD)"
+dry_up="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --dry-run)"
+grep -qF 'Would run: git -C' <<< "$dry_up"
+[[ "$(git -C "$up_work" rev-parse HEAD)" == "$pre_head" ]]
+[[ ! -e "$up_work/.git/FETCH_HEAD" ]]
+
+: > "$up_log"
+# Auto-detects client profile without passing 'client' explicitly!
+up_live="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update)"
+grep -qF 'Update completed' <<< "$up_live"
+grep -qF "brew bundle --no-upgrade --file=$up_work/packages/Brewfile.client" "$up_log"
+[[ ! -L "$up_home/.config/app/old.conf" ]]
+assert_linked_to "$up_home/.config/app/new.conf" "$up_work/home/common/.config/app/new.conf"
+
+# 16c. Upstream commit introduces a new file conflicting with an existing local file in $up_home:
+#      HEAD advances, target file bytes remain untouched, brew is NOT called, and recovery hint is printed.
+mkdir -p "$up_home/.config/incoming"
+printf 'local-user-bytes\n' > "$up_home/.config/incoming/config.toml"
+mkdir -p "$up_push/home/common/.config/incoming"
+printf 'upstream-bytes\n' > "$up_push/home/common/.config/incoming/config.toml"
+git -C "$up_push" add -A
+git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'add conflicting incoming config'
+git -C "$up_push" push -q origin "$up_branch"
+expected_new_head="$(git -C "$up_push" rev-parse HEAD)"
+
+: > "$up_log"
+if up_conf_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update 2>&1)"; then
+  printf 'Expected upstream-introduced conflict to fail dot update.\n' >&2
+  exit 1
+fi
+[[ "$(git -C "$up_work" rev-parse HEAD)" == "$expected_new_head" ]]
+[[ ! -L "$up_home/.config/incoming/config.toml" && "$(cat "$up_home/.config/incoming/config.toml")" == "local-user-bytes" ]]
+[[ ! -s "$up_log" ]]
+grep -qF 'Checkout advanced to' <<< "$up_conf_out"
+grep -qF 'dot/bin/dot init client --backup-conflicts' <<< "$up_conf_out"
+rm -f "$up_home/.config/incoming/config.toml"
+HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --skip-packages >/dev/null
+assert_linked_to "$up_home/.config/incoming/config.toml" "$up_work/home/common/.config/incoming/config.toml"
+
+# 16d. Detached HEAD warns and refreshes locally cleanly.
+git -C "$up_work" checkout -q --detach HEAD
+det_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages)"
+grep -qF 'Detached HEAD or no upstream' <<< "$det_out"
+grep -qF 'Update completed' <<< "$det_out"
+git -C "$up_work" checkout -q "$up_branch"
+
+# 16e. Diverged branch fails pull BEFORE brew or target changes, preserving local HEAD.
+printf 'local-diverge\n' > "$up_work/local.txt"
+git -C "$up_work" add local.txt
+git -C "$up_work" -c user.name=t -c user.email=t@example.com commit -q -m 'local diverge'
+div_local_head="$(git -C "$up_work" rev-parse HEAD)"
+printf 'remote-diverge\n' > "$up_push/remote.txt"
+git -C "$up_push" add remote.txt
+git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'remote diverge'
+git -C "$up_push" push -q origin "$up_branch"
+: > "$up_log"
+if div_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update 2>&1)"; then
+  printf 'Expected diverged branch to fail dot update.\n' >&2
+  exit 1
+fi
+[[ "$(git -C "$up_work" rev-parse HEAD)" == "$div_local_head" ]]
+[[ ! -s "$up_log" ]]
+grep -qF -- '--skip-pull' <<< "$div_out"
+
+# 16f. Dry-run with missing stow: passes as pending when packages planned, fails when --skip-packages.
+up_nostow="$scratch/up-nostow"
+mkdir -p "$up_nostow"
+for tool in bash env git perl find awk grep rm mv mktemp readlink dirname basename; do
+  real_tool="$(command -v "$tool" 2>/dev/null || true)"
+  [[ -n "$real_tool" ]] && ln -s "$real_tool" "$up_nostow/$tool"
+done
+cp "$up_stubs/uname" "$up_stubs/brew" "$up_nostow/"
+ns_plan="$(HOME="$up_home" PATH="$up_nostow" "$up_work/dot/bin/dot" update --skip-pull --dry-run)"
+grep -qF 'pending package step' <<< "$ns_plan"
+if HOME="$up_home" PATH="$up_nostow" "$up_work/dot/bin/dot" update --skip-pull --skip-packages --dry-run >/dev/null 2>&1; then
+  printf 'Expected dot update --dry-run --skip-packages with missing stow to fail.\n' >&2
+  exit 1
+fi
+
+# 16g. Post-update dot doctor failure propagates non-zero exit code.
+printf '[user\n\tbroken\n' > "$up_home/.gitconfig"
+if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --skip-packages >/dev/null 2>&1; then
+  printf 'Expected failing post-update dot doctor to fail dot update.\n' >&2
+  exit 1
+fi
+printf 'Passed dot update checks\n'
