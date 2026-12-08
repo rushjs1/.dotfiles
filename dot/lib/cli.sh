@@ -126,3 +126,9 @@ dot_usage() {
       done ;;
   esac
 }
+
+dot_help() {
+  # shellcheck source=./help.sh
+  source "$DOT_ROOT/lib/help.sh"
+  _dot_render_help "$@"
+}
