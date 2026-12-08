@@ -2,23 +2,17 @@
 # Terminal output helpers for dot: colored glyphs on interactive terminals,
 # plain ASCII labels when piped or when NO_COLOR is set (https://no-color.org/).
 
+use_color() { [[ -z "${NO_COLOR:-}" && -t "${1:-1}" ]]; }
+
 _dot_emit() {
-  local fd="$1" tty_pfx="$2" plain_pfx="$3" msg="$4"
-  if [[ -z "${NO_COLOR:-}" ]] && { { [[ "$fd" == 1 && -t 1 ]]; } || { [[ "$fd" == 2 && -t 2 ]]; }; }; then
-    if [[ "$fd" == 2 ]]; then printf '%b%s\n' "$tty_pfx" "$msg" >&2
-    else printf '%b%s\n' "$tty_pfx" "$msg"; fi
-  else
-    if [[ "$fd" == 2 ]]; then printf '%s%s\n' "$plain_pfx" "$msg" >&2
-    else printf '%s%s\n' "$plain_pfx" "$msg"; fi
-  fi
+  local fd="$1" pfx="$3"
+  if use_color "$fd"; then printf -v pfx '%b' "$2"; fi
+  printf '%s%s\n' "$pfx" "$4" >&"$fd"
 }
 
 print_header() {
-  if [[ -z "${NO_COLOR:-}" && -t 1 ]]; then
-    printf '\n\033[1;34m==>\033[0m \033[1m%s\033[0m\n' "$1"
-  else
-    printf '%s\n' "$1"
-  fi
+  if use_color; then printf '\n\033[1;34m==>\033[0m \033[1m%s\033[0m\n' "$1"
+  else printf '%s\n' "$1"; fi
 }
 print_step() { _dot_emit 1 '\033[1;34m==>\033[0m ' '[step] ' "$1"; }
 print_ok()   { _dot_emit 1 '\033[0;32m✓\033[0m  '   '[ok]   ' "$1"; }

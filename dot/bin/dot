@@ -1,31 +1,11 @@
 #!/usr/bin/env bash
-# Main entrypoint for the dot CLI: resolves the repo, loads shared libraries,
-# and dispatches to dot/commands/*.sh.
+# Main entrypoint for the dot CLI: resolves the repo, loads every module under
+# dot/lib and dot/commands, and dispatches to the matching cmd_* function.
 
-_phys_dir() {
-  local d="${1%/*}"
-  [[ "$1" == */* ]] || d="."
-  [[ -n "$d" ]] || d="/"
-  (CDPATH= cd -- "$d" && pwd -P && printf x)
-}
-
-if [[ -z "${DOT_LIB_LOADED:-}" ]]; then
-  _p="${BASH_SOURCE[0]}"
-  while [[ -L "$_p" ]]; do
-    _d="$(_phys_dir "$_p")"; _d="${_d%$'\nx'}"
-    _p="$(readlink "$_p")"
-    [[ "$_p" == /* ]] || _p="$_d/$_p"
-  done
-  _d="$(_phys_dir "$_p")"; _d="${_d%$'\nx'}"
-  DOT_ROOT="$(CDPATH= cd -- "$_d/.." && pwd -P && printf x)"; DOT_ROOT="${DOT_ROOT%$'\nx'}"
-  DOTFILES_DIR="$(CDPATH= cd -- "$DOT_ROOT/.." && pwd -P && printf x)"; DOTFILES_DIR="${DOTFILES_DIR%$'\nx'}"
-  unset _p _d
-
-  source "$DOT_ROOT/lib/terminal-output.sh"
-  source "$DOT_ROOT/lib/cli.sh"
-  source "$DOT_ROOT/lib/profile.sh"
-  DOT_LIB_LOADED=1
-fi
+_p="$(perl -MCwd=abs_path -e 'print abs_path($ARGV[0]), "x"' -- "${BASH_SOURCE[0]}")"; _p="${_p%x}"
+DOT_ROOT="${_p%/bin/*}"; DOTFILES_DIR="${DOT_ROOT%/*}"
+for _p in "$DOT_ROOT"/lib/*.sh "$DOT_ROOT"/commands/*.sh; do source "$_p"; done
+unset _p
 
 dot_main() {
   local invoked="${0##*/}" cmd=""
@@ -36,14 +16,10 @@ dot_main() {
   cmd="$1"; shift
 
   case "$cmd" in
-    help|--help|-h)     dot_help "$@"; return $? ;;
-    stow|restow|unstow) source "$DOT_ROOT/commands/stow.sh"; cmd_stow "$cmd" "$@" ;;
-    init)               source "$DOT_ROOT/lib/platform.sh"; source "$DOT_ROOT/lib/git-identity.sh"; source "$DOT_ROOT/commands/init.sh"; cmd_init "$@" ;;
-    update)             source "$DOT_ROOT/lib/platform.sh"; source "$DOT_ROOT/commands/update.sh"; cmd_update "$@" ;;
-    doctor)             source "$DOT_ROOT/lib/platform.sh"; source "$DOT_ROOT/lib/git-health.sh"; source "$DOT_ROOT/commands/doctor.sh"; cmd_doctor "$@" ;;
-    migrate)            source "$DOT_ROOT/commands/migrate.sh"; cmd_migrate "$@" ;;
-    export)             source "$DOT_ROOT/commands/export.sh"; cmd_export "$@" ;;
-    *)                  print_err "Unknown command: $cmd"; dot_usage >&2; return 2 ;;
+    help|--help|-h)                    dot_help "$@" ;;
+    stow|restow|unstow)                cmd_stow "$cmd" "$@" ;;
+    init|update|doctor|migrate|export) "cmd_$cmd" "$@" ;;
+    *) print_err "Unknown command: $cmd"; dot_usage >&2; return 2 ;;
   esac
 }
 

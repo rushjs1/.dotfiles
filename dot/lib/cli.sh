@@ -1,71 +1,32 @@
 #!/usr/bin/env bash
-# Shared CLI helpers: physical paths, quoting, target flags, temp-dir ownership,
-# backup root check, checked inspector calls, fresh subcommand exec, and usage.
+# Shared CLI helpers: physical paths, target flags, temp-dir ownership, conflict
+# backups, inspector calls, fresh subcommand exec, and usage.
 
-resolve_dir_x() { [[ -n "${1:-}" && -d "$1" ]] && (CDPATH= cd -- "$1" && pwd -P && printf x); }
-
-quote_shell_arg() {
-  local s="$1" q="'" esc="'\\''"
-  printf "'%s'" "${s//$q/$esc}"
+# phys_dir VAR DIR: set VAR to the physical path of DIR (the x guard keeps trailing newlines).
+phys_dir() {
+  local _pd
+  [[ -n "${2:-}" && -d "$2" ]] || return 1
+  _pd="$(CDPATH= cd -- "$2" && pwd -P && printf x)" || return 1
+  printf -v "$1" '%s' "${_pd%$'\nx'}"
 }
 
-is_alternate_target() {
-  local cur="$1" home_dir="${2:-$HOME}" home_phys=""
-  if [[ -n "$home_dir" && -d "$home_dir" ]]; then
-    home_phys="$(resolve_dir_x "$home_dir" 2>/dev/null || true)"
-    home_phys="${home_phys%$'\nx'}"
-  fi
-  [[ "$cur" != "$home_dir" && ( -z "$home_phys" || "$cur" != "$home_phys" ) ]]
-}
-
-format_target_flag() {
-  if is_alternate_target "$1" "${2:-$HOME}"; then
-    printf ' --target %s' "$(quote_shell_arg "$1")"
-  fi
-}
+quote_shell_arg() { local q="'" esc="'\\''"; printf "'%s'" "${1//$q/$esc}"; }
 
 require_existing_dir() {
-  if [[ ! -d "$1" ]]; then
-    print_err "${2:-Target} must be an existing directory: $1"
-    return 2
-  fi
+  [[ -d "$1" ]] && return 0
+  print_err "${2:-Target} must be an existing directory: $1"; return 2
 }
 
-check_backup_root_safe() {
-  local root_dir="$1/.dotfiles-backups"
-  if [[ -L "$root_dir" ]]; then
-    print_err "Refusing to write backups through symlinked directory: $root_dir"; return 1
-  elif [[ -e "$root_dir" && ! -d "$root_dir" ]]; then
-    print_err "Backup root exists and is not a directory: $root_dir"; return 1
-  elif [[ -d "$root_dir" && ( ! -r "$root_dir" || ! -w "$root_dir" || ! -x "$root_dir" ) ]]; then
-    print_err "Backup root is not readable and writable: $root_dir"; return 1
+resolve_target() {
+  local dir="$1" home_phys=""
+  require_existing_dir "$dir" || return $?
+  phys_dir target "$dir" || return 1
+  phys_dir home_phys "$HOME" || true
+  if [[ "$target" == "$HOME" || "$target" == "$home_phys" ]]; then
+    alt_target=0; target_flag=""
+  else
+    alt_target=1; target_flag=" --target $(quote_shell_arg "$target")"
   fi
-}
-
-make_backup_dir() {
-  local target="$1" prefix="$2" dir=""
-  check_backup_root_safe "$target" || return 1
-  mkdir -p "$target/.dotfiles-backups" || return 1
-  dir="$(mktemp -d "$target/.dotfiles-backups/${prefix}-$(date +%Y%m%d-%H%M%S).XXXXXX")" || return 1
-  [[ -n "$dir" && -d "$dir" ]] || return 1
-  chmod 700 "$dir" || { rmdir -- "$dir" 2>/dev/null || true; return 1; }
-  printf '%sx' "$dir"
-}
-
-# Process-owned temp directory so EXIT traps never reference local variables.
-_DOT_CMD_TMP=""
-_dot_cleanup_tmp() {
-  if [[ -n "${_DOT_CMD_TMP:-}" && "$_DOT_CMD_TMP" != "/" && -d "$_DOT_CMD_TMP" ]]; then
-    rm -rf -- "$_DOT_CMD_TMP"
-  fi
-  _DOT_CMD_TMP=""
-}
-dot_mktemp_dir() {
-  local d=""
-  d="$(mktemp -d "${TMPDIR:-/tmp}/dot-${1:-tmp}.XXXXXX")" || return 1
-  [[ -n "$d" && -d "$d" ]] || return 1
-  _DOT_CMD_TMP="$d"
-  trap '_dot_cleanup_tmp' EXIT
 }
 
 # Parse --target DIR / --target=DIR. Sets PARSE_SHIFT (0 if not matched) and TARGET_ARG.
@@ -80,13 +41,41 @@ parse_target_opt() {
   esac
 }
 
-dot_inspect() {
-  local out="$1"; shift
-  if [[ "$out" == "-" ]]; then perl -- "$DOT_ROOT/lib/inspect.pl" "$@"
-  else perl -- "$DOT_ROOT/lib/inspect.pl" "$@" >"$out"; fi
+# Colon-free so it can sit in GIT_CEILING_DIRECTORIES, which is colon-separated.
+_DOT_CMD_TMP=""
+_dot_cleanup_tmp() {
+  if [[ -n "$_DOT_CMD_TMP" && "$_DOT_CMD_TMP" != "/" && -d "$_DOT_CMD_TMP" ]]; then
+    rm -rf -- "$_DOT_CMD_TMP"
+  fi
+  _DOT_CMD_TMP=""
+}
+dot_mktemp_dir() {
+  local base dir
+  for base in "${TMPDIR:-/tmp}" /tmp; do
+    [[ "$base" != *:* ]] || continue
+    dir="$(mktemp -d "$base/dot-$1.XXXXXX")" || return 1
+    _DOT_CMD_TMP="$dir"; trap '_dot_cleanup_tmp' EXIT
+    phys_dir _DOT_CMD_TMP "$dir" || return 1
+    [[ "$_DOT_CMD_TMP" == *:* ]] || return 0
+    _dot_cleanup_tmp
+  done
+  return 1
 }
 
+dot_inspect() { perl -- "$DOT_ROOT/lib/inspect.pl" "$@"; }
+
 run_sub_dot() { "${BASH:-bash}" "$DOT_ROOT/bin/dot" "$@"; }
+
+refuse_legacy_links() {
+  local repo_dir="$1" target="$2" out="$3" rel found=0
+  dot_inspect legacy-config "$repo_dir" "$target" >"$out" || return 2
+  while IFS= read -r -d '' rel; do
+    ((found)) || print_err "Legacy dotfiles symlinks detected in $target:"
+    found=1
+    printf '  %s -> %s\n' "$rel" "$(readlink "$target/$rel")" >&2
+  done <"$out"
+  ((found == 0))
+}
 
 is_backupable_blocker_kind() {
   case "$1" in
@@ -95,44 +84,85 @@ is_backupable_blocker_kind() {
   esac
 }
 
+load_preflight_blockers() {
+  local preflight="$1" plan="$2" kind rel detail msg
+  all_msgs=(); hard_kinds=(); hard_msgs=(); backup_kinds=(); backup_rels=()
+  : >"$plan"
+  while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' detail; do
+    msg="$(format_preflight_blocker "$kind" "$rel" "$detail")"
+    all_msgs+=("$msg")
+    if is_backupable_blocker_kind "$kind"; then
+      backup_kinds+=("$kind"); backup_rels+=("$rel")
+      printf '%s\0%s\0' "$kind" "$rel" >>"$plan"
+    else
+      hard_kinds+=("$kind"); hard_msgs+=("$msg")
+    fi
+  done <"$preflight"
+}
+
+print_backup_plan() {
+  local target="$1" prefix="$2" idx
+  print_plan "Would back up ${#backup_rels[@]} conflicting path(s) to $target/.dotfiles-backups/$prefix-<timestamp>/"
+  for ((idx = 0; idx < ${#backup_rels[@]}; idx++)); do
+    printf '  WOULD BACK UP: %s (%s)\n' "${backup_rels[$idx]}" "${backup_kinds[$idx]}"
+  done
+}
+
+check_backup_root_safe() {
+  local root_dir="$1/.dotfiles-backups"
+  if [[ -L "$root_dir" ]]; then
+    print_err "Refusing to write backups through symlinked directory: $root_dir"; return 1
+  elif [[ -e "$root_dir" && ! -d "$root_dir" ]]; then
+    print_err "Backup root exists and is not a directory: $root_dir"; return 1
+  elif [[ -d "$root_dir" && ( ! -r "$root_dir" || ! -w "$root_dir" || ! -x "$root_dir" ) ]]; then
+    print_err "Backup root is not readable and writable: $root_dir"; return 1
+  fi
+}
+
+# make_backup_dir VAR TARGET PREFIX: create a mode-700 timestamped directory under TARGET/.dotfiles-backups.
+make_backup_dir() {
+  local _bd
+  check_backup_root_safe "$2" || return 1
+  mkdir -p "$2/.dotfiles-backups" || return 1
+  _bd="$(mktemp -d "$2/.dotfiles-backups/$3-$(date +%Y%m%d-%H%M%S).XXXXXX")" || return 1
+  chmod 700 "$_bd" || { rmdir -- "$_bd" 2>/dev/null; return 1; }
+  printf -v "$1" '%s' "$_bd"
+}
+
 # Back up authorized conflicting paths from a NUL-delimited (kind, rel) plan file.
 # Sets LAST_BACKUP_DIR whenever a backup directory is created.
 backup_conflict_paths() {
   local repo_dir="$1" target="$2" profile="$3" prefix="$4" plan_file="$5" count="$6"
-  local backup_dir="" moved=0 kind rel status_item dst
+  local backup_dir moved=0 kind rel status_item reason dst
   LAST_BACKUP_DIR=""
-
-  backup_dir="$(make_backup_dir "$target" "$prefix")" || return 1
-  backup_dir="${backup_dir%x}"
-  if [[ -z "$backup_dir" || ! -d "$backup_dir" ]]; then
-    print_err "Failed to create backup directory in $target"; return 1
-  fi
+  make_backup_dir backup_dir "$target" "$prefix" || return 1
   LAST_BACKUP_DIR="$backup_dir"
   print_step "Backing up $count conflicting path(s) to $backup_dir"
 
   while IFS= read -r -d '' kind && IFS= read -r -d '' rel; do
-    status_item="$(dot_inspect - check-backup-item "$repo_dir" "$target" "$profile" "$kind" "$rel")" || return 1
+    status_item="$(dot_inspect check-backup-item "$repo_dir" "$target" "$profile" "$kind" "$rel")" || return 1
+    dst="$backup_dir/$rel"
     case "$status_item" in
       missing)      continue ;;
-      bad_ancestor) print_err "Backup aborted: unexpected blocking parent above $rel (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
-      owned_link)   print_err "Backup aborted: $rel is an owned dotfiles link (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
-      legacy_link)  print_err "Backup aborted: $rel is a legacy dotfiles symlink (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
-      real_dir)     print_err "Backup aborted: $rel is a real directory (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
-      type_changed|disallowed_kind)
-                    print_err "Backup aborted: $rel changed state before backup ($status_item; completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
-      ok) ;;
-      *)            print_err "Backup aborted: unexpected check status ($status_item) for $rel (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
+      ok)           reason="" ;;
+      bad_ancestor) reason="unexpected blocking parent above $rel" ;;
+      owned_link)   reason="$rel is an owned dotfiles link" ;;
+      legacy_link)  reason="$rel is a legacy dotfiles symlink" ;;
+      real_dir)     reason="$rel is a real directory" ;;
+      type_changed|disallowed_kind) reason="$rel changed state before backup ($status_item)" ;;
+      *)            reason="unexpected check status ($status_item) for $rel" ;;
     esac
-    dst="$backup_dir/$rel"
-    if [[ -e "$dst" || -L "$dst" ]]; then
-      print_err "Backup aborted: backup destination already exists: $dst (completed $moved backup(s) remain in $backup_dir)"; return 1
+    if [[ -z "$reason" && ( -e "$dst" || -L "$dst" ) ]]; then
+      reason="backup destination already exists: $dst"
+    elif [[ -z "$reason" ]] && ! { mkdir -p -- "${dst%/*}" && mv -- "$target/$rel" "$dst"; }; then
+      reason="failed while moving $rel"
     fi
-    if ! mkdir -p -- "${dst%/*}" || ! mv -- "$target/$rel" "$dst"; then
-      print_err "Backup failed while moving $rel ($moved completed backup(s) remain in $backup_dir)"; return 1
+    if [[ -n "$reason" ]]; then
+      print_err "Backup aborted: $reason ($moved completed backup(s) remain in $backup_dir)"; return 1
     fi
     moved=$((moved + 1))
     printf '  BACKED UP: %s -> %s\n' "$rel" "$dst"
-  done < "$plan_file"
+  done <"$plan_file"
 }
 
 format_preflight_blocker() {
@@ -186,10 +216,4 @@ dot_usage() {
       done
       printf "Run 'dot --help' for the full guide.\n" ;;
   esac
-}
-
-dot_help() {
-  # shellcheck source=./help.sh
-  source "$DOT_ROOT/lib/help.sh"
-  _dot_render_help "$@"
 }

@@ -20,20 +20,22 @@ _git_check_fragment() {
   return 1
 }
 
-_git_write_fragment() {
-  local target="$1" dest="$2" name="$3" email="$4" tmp_f="" qn qe
-  tmp_f="$(mktemp "$target/.config/git/.dot-id.XXXXXX")" || return 1
-  [[ -n "$tmp_f" ]] || return 1
-  chmod 600 "$tmp_f" || { rm -f -- "$tmp_f"; return 1; }
+_git_quote() { perl -e 'my $s=$ARGV[0]; $s=~s/\\/\\\\/g; $s=~s/"/\\"/g; print "\"$s\""' -- "$1"; }
+
+_git_fill_fragment() {
+  local qn qe
   if command -v git >/dev/null 2>&1; then
-    git config --file "$tmp_f" user.name "$name" || { rm -f -- "$tmp_f"; return 1; }
-    git config --file "$tmp_f" user.email "$email" || { rm -f -- "$tmp_f"; return 1; }
+    git config --file "$1" user.name "$2" && git config --file "$1" user.email "$3"
   else
-    qn="$(perl -e 'my $s=$ARGV[0]; $s=~s/\\/\\\\/g; $s=~s/"/\\"/g; print "\"$s\""' -- "$name")" || { rm -f -- "$tmp_f"; return 1; }
-    qe="$(perl -e 'my $s=$ARGV[0]; $s=~s/\\/\\\\/g; $s=~s/"/\\"/g; print "\"$s\""' -- "$email")" || { rm -f -- "$tmp_f"; return 1; }
-    printf '[user]\n\tname = %s\n\temail = %s\n' "$qn" "$qe" > "$tmp_f" || { rm -f -- "$tmp_f"; return 1; }
+    qn="$(_git_quote "$2")" && qe="$(_git_quote "$3")" && printf '[user]\n\tname = %s\n\temail = %s\n' "$qn" "$qe" >"$1"
   fi
-  mv -- "$tmp_f" "$dest" || { rm -f -- "$tmp_f"; return 1; }
+}
+
+_git_write_fragment() {
+  local target="$1" dest="$2" tmp_f
+  tmp_f="$(mktemp "$target/.config/git/.dot-id.XXXXXX")" || return 1
+  chmod 600 "$tmp_f" && _git_fill_fragment "$tmp_f" "$3" "$4" && mv -- "$tmp_f" "$dest" && return 0
+  rm -f -- "$tmp_f"; return 1
 }
 
 setup_local_git_identity() {

@@ -2,42 +2,37 @@
 # `dot export DIR`
 # Rebuilds the standalone client repository (`dotfiles-minimal`) from the client profile.
 
-_export_git_common_dir_x() {
-  local raw
-  raw="$(git -C "$1" rev-parse --git-common-dir && printf x)" || return 1
-  raw="${raw%$'\nx'}"
-  [[ -n "$raw" ]] || return 1
-  (CDPATH= cd -- "$1" && CDPATH= cd -- "$raw" && pwd -P && printf x)
+# _export_git_common_dir VAR REPO: set VAR to the physical Git common directory of REPO.
+_export_git_common_dir() {
+  local _raw
+  _raw="$(git -C "$2" rev-parse --git-common-dir && printf x)" || return 1
+  _raw="${_raw%$'\nx'}"
+  [[ "$_raw" == /* ]] || _raw="$2/$_raw"
+  phys_dir "$1" "$_raw"
 }
 
 cmd_export() {
-  case "${1:-}" in help|--help|-h) dot_help export; return 0 ;; esac
   local arg
   for arg in "$@"; do
     case "$arg" in --help|-h) dot_help export; return 0 ;; esac
   done
+  if [[ "${1:-}" == "help" ]]; then dot_help export; return 0; fi
   if [[ $# -ne 1 ]]; then dot_usage export >&2; return 2; fi
   require_existing_dir "$1" "Export target" || return $?
 
   local repo_dir="$DOTFILES_DIR" out_dir top_raw top_dir=""
-  out_dir="$(resolve_dir_x "$1")" || return 1
-  out_dir="${out_dir%$'\nx'}"
-
+  phys_dir out_dir "$1" || return 1
   top_raw="$(git -C "$out_dir" rev-parse --show-toplevel 2>/dev/null && printf x || true)"
   top_raw="${top_raw%$'\nx'}"
-  if [[ -n "$top_raw" ]]; then
-    top_dir="$(resolve_dir_x "$top_raw")" || return 1
-    top_dir="${top_dir%$'\nx'}"
-  fi
+  if [[ -n "$top_raw" ]]; then phys_dir top_dir "$top_raw" || return 1; fi
   if [[ -z "$top_dir" || "$top_dir" != "$out_dir" ]]; then
     print_err "Export target must be the root of a Git checkout: $out_dir"; return 2
   fi
 
   # Never touch this repository, any of its worktrees, or an ancestor/descendant folder.
-  local out_git repo_git out_prefix="${out_dir%/}/" same_repo=0 p
-  out_git="$(_export_git_common_dir_x "$out_dir")" || return 1
-  out_git="${out_git%$'\nx'}"
-  repo_git="$(_export_git_common_dir_x "$repo_dir" 2>/dev/null || true)"; repo_git="${repo_git%$'\nx'}"
+  local out_git repo_git="" out_prefix="${out_dir%/}/" same_repo=0 p
+  _export_git_common_dir out_git "$out_dir" || return 1
+  _export_git_common_dir repo_git "$repo_dir" 2>/dev/null || true
   for p in "$repo_dir" "$repo_git"; do
     [[ -n "$p" ]] || continue
     case "${p%/}/" in "$out_prefix"*) same_repo=1 ;; esac
@@ -53,11 +48,11 @@ cmd_export() {
     print_err "Export target has uncommitted, untracked, or ignored files. Clean it first: $out_dir"; return 1
   fi
   stage_entries="$(git -C "$out_dir" ls-files -s)"
-  if printf '%s\n' "$stage_entries" | awk '/^160000 / { found=1 } END { exit !found }'; then
+  if grep -q '^160000 ' <<<"$stage_entries"; then
     print_err "Export target contains Git submodules; refusing to clear it: $out_dir"; return 1
   fi
   index_entries="$(git -C "$out_dir" ls-files -v)"
-  if printf '%s\n' "$index_entries" | awk '/^[a-zS] / { found=1 } END { exit !found }'; then
+  if grep -q '^[a-zS] ' <<<"$index_entries"; then
     print_err "Export target has assume-unchanged or skip-worktree entries; clean them first: $out_dir"; return 1
   fi
 

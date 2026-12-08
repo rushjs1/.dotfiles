@@ -53,15 +53,10 @@ cmd_update() {
         explicit_profile="$1"; shift ;;
     esac
   done
-  require_existing_dir "$TARGET_ARG" "Target" || return $?
 
-  local repo_dir="$DOTFILES_DIR" target target_flag alt_target=0 profile
-  target="$(resolve_dir_x "$TARGET_ARG")" || return 1
-  target="${target%$'\nx'}"
-  target_flag="$(format_target_flag "$target")"
-  if is_alternate_target "$target"; then alt_target=1; fi
-
-  resolve_host_profile "$repo_dir" "$target" "$explicit_profile" || return $?
+  local repo_dir="$DOTFILES_DIR" target target_flag alt_target profile
+  resolve_target "$TARGET_ARG" || return $?
+  resolve_host_profile "$repo_dir" "$target" "$target_flag" "$explicit_profile" || return $?
   profile="$RESOLVED_PROFILE"
 
   dot_mktemp_dir update || return 1
@@ -80,8 +75,7 @@ cmd_update() {
     if ! top_raw="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" rev-parse --show-toplevel 2>&1 && printf x)"; then
       print_err "Failed to inspect Git checkout at $repo_dir:"; printf '%s\n' "$top_raw" >&2; return 1
     fi
-    top_dir="$(resolve_dir_x "${top_raw%$'\nx'}")" || return 1
-    top_dir="${top_dir%$'\nx'}"
+    phys_dir top_dir "${top_raw%$'\nx'}" || return 1
     if [[ "$top_dir" != "$repo_dir" ]]; then
       print_err "Failed to verify Git checkout root at $repo_dir (resolved to $top_dir)."; return 1
     fi
@@ -133,12 +127,8 @@ cmd_update() {
         if ! git -C "$repo_dir" merge --no-overwrite-ignore --ff-only "$merge_target"; then
           print_err "git merge --ff-only failed. Resolve Git state or rerun with --skip-pull."; return 1
         fi
-        new_head="$(git -C "$repo_dir" rev-parse HEAD)"
-        if [[ "$new_head" != "$old_head" ]]; then
-          head_advanced=1; print_ok "Updated checkout: ${old_head:0:7} -> ${new_head:0:7}"
-        else
-          print_ok "Checkout already up to date (${new_head:0:7})"
-        fi
+        new_head="$(git -C "$repo_dir" rev-parse HEAD)"; head_advanced=1
+        print_ok "Updated checkout: ${old_head:0:7} -> ${new_head:0:7}"
       else
         print_err "Branch has diverged from $upstream_ref (cannot fast-forward). Resolve Git state or rerun with --skip-pull."; return 1
       fi
@@ -146,29 +136,22 @@ cmd_update() {
   fi
 
   # 2. Repeat preflight AFTER pull and BEFORE packages or restow.
-  dot_inspect "$cmd_tmp/legacy" legacy-config "$repo_dir" "$target" || return 1
-  dot_inspect "$cmd_tmp/preflight" preflight "$repo_dir" "$target" "$profile" 1 || return 1
-  local legacy_links=() b_kinds=() b_rels=() b_details=() leg_rel k r d
-  while IFS= read -r -d '' leg_rel; do legacy_links+=("$leg_rel"); done < "$cmd_tmp/legacy"
-  while IFS= read -r -d '' k && IFS= read -r -d '' r && IFS= read -r -d '' d; do
-    b_kinds+=("$k"); b_rels+=("$r"); b_details+=("$d")
-  done < "$cmd_tmp/preflight"
+  local legacy_links=() all_msgs=() hard_kinds=() hard_msgs=() backup_kinds=() backup_rels=() rel msg
+  dot_inspect legacy-config "$repo_dir" "$target" >"$cmd_tmp/legacy" || return 1
+  dot_inspect preflight "$repo_dir" "$target" "$profile" 1 >"$cmd_tmp/preflight" || return 1
+  while IFS= read -r -d '' rel; do legacy_links+=("$rel"); done <"$cmd_tmp/legacy"
+  load_preflight_blockers "$cmd_tmp/preflight" "$cmd_tmp/backup-plan"
 
-  if [[ ${#legacy_links[@]} -gt 0 || ${#b_kinds[@]} -gt 0 ]]; then
+  if [[ ${#legacy_links[@]} -gt 0 || ${#all_msgs[@]} -gt 0 ]]; then
     if ((head_advanced)); then print_err "Checkout advanced to ${new_head:0:7}, but conflicts block updating $target (target was left untouched):"
     else print_err "Conflicts block updating $target (target was left untouched):"; fi
-    for leg_rel in "${legacy_links[@]+"${legacy_links[@]}"}"; do
-      printf '  Legacy symlink: %s -> %s\n' "$leg_rel" "$(readlink "$target/$leg_rel")" >&2
+    for rel in "${legacy_links[@]+"${legacy_links[@]}"}"; do
+      printf '  Legacy symlink: %s -> %s\n' "$rel" "$(readlink "$target/$rel")" >&2
     done
-    local only_backupable=1 idx
-    if [[ ${#legacy_links[@]} -gt 0 ]]; then only_backupable=0; fi
-    for ((idx = 0; idx < ${#b_kinds[@]}; idx++)); do
-      printf '  %s\n' "$(format_preflight_blocker "${b_kinds[$idx]}" "${b_rels[$idx]}" "${b_details[$idx]}")" >&2
-      if ! is_backupable_blocker_kind "${b_kinds[$idx]}"; then only_backupable=0; fi
-    done
+    for msg in "${all_msgs[@]+"${all_msgs[@]}"}"; do printf '  %s\n' "$msg" >&2; done
     if [[ ${#legacy_links[@]} -gt 0 ]]; then print_err "Run dot/bin/dot migrate --apply$target_flag, then rerun dot/bin/dot update."
-    elif ((only_backupable));           then print_err "Move conflicting paths aside or run: dot/bin/dot restow $profile --backup-conflicts$target_flag (then rerun dot/bin/dot update)"
-    else                                     print_err "Resolve the conflicts above, then rerun dot/bin/dot update."; fi
+    elif [[ ${#hard_msgs[@]} -eq 0 ]];    then print_err "Move conflicting paths aside or run: dot/bin/dot restow $profile --backup-conflicts$target_flag (then rerun dot/bin/dot update)"
+    else                                       print_err "Resolve the conflicts above, then rerun dot/bin/dot update."; fi
     if ((dry_run == 0)); then printf '\n'; run_sub_dot doctor "$profile" --target "$target" || true; fi
     return 1
   fi
@@ -178,7 +161,7 @@ cmd_update() {
   if ! command -v stow >/dev/null 2>&1; then
     if ((dry_run && skip_packages == 0 && alt_target == 0)); then
       print_plan "GNU Stow is not installed yet (pending package step); showing prospective links"
-      dot_inspect - prospective "$repo_dir" "$target" "$profile" || return 1
+      dot_inspect prospective "$repo_dir" "$target" "$profile" || return 1
       print_ok "Dry run complete (no files changed)"; return 0
     fi
     print_err "GNU Stow is required (unmet prerequisite). Install stow and rerun."; return 1

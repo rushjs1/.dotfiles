@@ -21,70 +21,46 @@ cmd_init() {
         explicit_profile="$1"; shift ;;
     esac
   done
-  require_existing_dir "$TARGET_ARG" "Target" || return $?
 
-  local repo_dir="$DOTFILES_DIR" target target_flag alt_target=0 profile
-  target="$(resolve_dir_x "$TARGET_ARG")" || return 1
-  target="${target%$'\nx'}"
-  target_flag="$(format_target_flag "$target")"
-  if is_alternate_target "$target"; then alt_target=1; fi
-
-  resolve_host_profile "$repo_dir" "$target" "$explicit_profile" || return $?
+  local repo_dir="$DOTFILES_DIR" target target_flag alt_target profile
+  resolve_target "$TARGET_ARG" || return $?
+  resolve_host_profile "$repo_dir" "$target" "$target_flag" "$explicit_profile" || return $?
   profile="$RESOLVED_PROFILE"
 
   dot_mktemp_dir init || return 1
   local cmd_tmp="$_DOT_CMD_TMP"
 
   # 0. Pre-flight inventory BEFORE any package call or target mutation.
-  dot_inspect "$cmd_tmp/legacy" legacy-config "$repo_dir" "$target" || return 1
-  local legacy_links=() leg_rel
-  while IFS= read -r -d '' leg_rel; do legacy_links+=("$leg_rel"); done < "$cmd_tmp/legacy"
-  if [[ ${#legacy_links[@]} -gt 0 ]]; then
-    print_err "Legacy dotfiles symlinks detected in $target:"
-    for leg_rel in "${legacy_links[@]}"; do printf '  %s -> %s\n' "$leg_rel" "$(readlink "$target/$leg_rel")" >&2; done
-    printf 'Preview with: dot/bin/dot migrate%s\nApply with:   dot/bin/dot migrate --apply%s\nThen rerun:   dot/bin/dot init %s%s\n' \
+  refuse_legacy_links "$repo_dir" "$target" "$cmd_tmp/legacy" || {
+    (($? == 2)) || printf 'Preview with: dot/bin/dot migrate%s\nApply with:   dot/bin/dot migrate --apply%s\nThen rerun:   dot/bin/dot init %s%s\n' \
       "$target_flag" "$target_flag" "$profile" "$target_flag" >&2
     return 1
-  fi
+  }
 
-  dot_inspect "$cmd_tmp/preflight" preflight "$repo_dir" "$target" "$profile" 1 || return 1
-  local fatal_msgs=() other_msgs=() manual_msgs=() backup_rels=() backup_kinds=()
-  local b_kind b_rel b_detail msg idx
-  : > "$cmd_tmp/backup-plan"
-  while IFS= read -r -d '' b_kind && IFS= read -r -d '' b_rel && IFS= read -r -d '' b_detail; do
-    msg="$(format_preflight_blocker "$b_kind" "$b_rel" "$b_detail")"
-    if is_backupable_blocker_kind "$b_kind"; then
-      backup_rels+=("$b_rel"); backup_kinds+=("$b_kind")
-      printf '%s\0%s\0' "$b_kind" "$b_rel" >> "$cmd_tmp/backup-plan"
-    else
-      case "$b_kind" in
-        fatal_*)       fatal_msgs+=("$msg") ;;
-        other_profile) other_msgs+=("$msg") ;;
-        legacy)        legacy_links+=("$b_rel") ;;
-        *)             manual_msgs+=("$msg") ;;
-      esac
-    fi
-  done < "$cmd_tmp/preflight"
-
+  local all_msgs hard_kinds hard_msgs backup_kinds backup_rels idx msg fatal_msgs=() other_msgs=() manual_msgs=() legacy=0
+  dot_inspect preflight "$repo_dir" "$target" "$profile" 1 >"$cmd_tmp/preflight" || return 1
+  load_preflight_blockers "$cmd_tmp/preflight" "$cmd_tmp/backup-plan"
+  for ((idx = 0; idx < ${#hard_kinds[@]}; idx++)); do
+    case "${hard_kinds[$idx]}" in
+      fatal_*)       fatal_msgs+=("${hard_msgs[$idx]}") ;;
+      other_profile) other_msgs+=("${hard_msgs[$idx]}") ;;
+      legacy)        legacy=1 ;;
+      *)             manual_msgs+=("${hard_msgs[$idx]}") ;;
+    esac
+  done
   if [[ ${#fatal_msgs[@]} -gt 0 ]];  then for msg in "${fatal_msgs[@]}";  do print_err "$msg"; done; return 1; fi
   if [[ ${#other_msgs[@]} -gt 0 ]];  then for msg in "${other_msgs[@]}";  do print_err "$msg"; done; print_err "Unstow the existing profile before initializing $profile."; return 1; fi
-  if [[ ${#legacy_links[@]} -gt 0 ]]; then print_err "Legacy dotfiles symlinks block initialization. Run dot/bin/dot migrate --apply$target_flag first."; return 1; fi
+  if ((legacy)); then print_err "Legacy dotfiles symlinks block initialization. Run dot/bin/dot migrate --apply$target_flag first."; return 1; fi
   if [[ ${#manual_msgs[@]} -gt 0 ]]; then for msg in "${manual_msgs[@]}"; do print_err "$msg"; done; print_err "Blocking directories or shared parent paths above require manual review (not backed up automatically)."; return 1; fi
 
   # Verify stale-link scan readability BEFORE prompts, packages, or any backup moves.
   local init_verified_client
-  init_verified_client="$(dot_inspect - verified-client "$repo_dir" "$target")" || return 1
-  dot_inspect "$cmd_tmp/pruned_cfg" remove-owned "$repo_dir" "$target" "$profile" cfg 1 1 "$init_verified_client" || return 1
-  dot_inspect "$cmd_tmp/pruned_sk" remove-owned "$repo_dir" "$target" "$profile" skills 1 1 "$init_verified_client" || return 1
+  init_verified_client="$(dot_inspect verified-client "$repo_dir" "$target")" || return 1
+  dot_inspect remove-owned "$repo_dir" "$target" "$profile" cfg 1 1 "$init_verified_client" >/dev/null || return 1
+  dot_inspect remove-owned "$repo_dir" "$target" "$profile" skills 1 1 "$init_verified_client" >/dev/null || return 1
 
   if [[ ${#backup_rels[@]} -gt 0 ]]; then
-    if ((dry_run && backup_conflicts)); then
-      check_backup_root_safe "$target" || return 1
-      print_plan "Would back up ${#backup_rels[@]} conflicting path(s) to $target/.dotfiles-backups/init-conflicts-<timestamp>/"
-      for ((idx = 0; idx < ${#backup_rels[@]}; idx++)); do
-        printf '  WOULD BACK UP: %s (%s)\n' "${backup_rels[$idx]}" "${backup_kinds[$idx]}"
-      done
-    elif ((backup_conflicts == 0)); then
+    if ((backup_conflicts == 0)); then
       print_err "Conflicting paths found in $target:"
       for ((idx = 0; idx < ${#backup_rels[@]}; idx++)); do
         printf '  %s (%s)\n' "$target/${backup_rels[$idx]}" "${backup_kinds[$idx]}" >&2
@@ -100,7 +76,8 @@ cmd_init() {
         return 1
       fi
     fi
-    if ((dry_run == 0)); then check_backup_root_safe "$target" || return 1; fi
+    check_backup_root_safe "$target" || return 1
+    if ((dry_run)); then print_backup_plan "$target" init-conflicts; fi
   fi
 
   # 1. Platform packages.
@@ -125,7 +102,7 @@ cmd_init() {
   # 4. Link configs and agent skills.
   if ((dry_run)); then
     if [[ ${#backup_rels[@]} -gt 0 ]] || ! command -v stow >/dev/null 2>&1; then
-      dot_inspect - prospective "$repo_dir" "$target" "$profile" || return 1
+      dot_inspect prospective "$repo_dir" "$target" "$profile" || return 1
     else
       run_sub_dot restow "$profile" --dry-run --target "$target" || return 1
     fi
@@ -166,13 +143,11 @@ cmd_init() {
         print_step "Installing Valet"
         composer global require laravel/valet
         valet install
-        local default_sites="$target/sites" sites_in=""
+        local sites_in=""
         if [[ -z "${SITES_DIR:-}" && -t 0 ]]; then
-          read -r -p "Where should Valet park sites? [$default_sites] " sites_in || sites_in=""
-          SITES_DIR="${sites_in:-$default_sites}"
-        else
-          SITES_DIR="${SITES_DIR:-$default_sites}"
+          read -r -p "Where should Valet park sites? [$target/sites] " sites_in || sites_in=""
         fi
+        SITES_DIR="${SITES_DIR:-${sites_in:-$target/sites}}"
         mkdir -p "$SITES_DIR"
         ( cd -- "$SITES_DIR" && valet park )
       else

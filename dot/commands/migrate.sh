@@ -19,27 +19,20 @@ cmd_migrate() {
       *) print_err "Unknown option: $1"; dot_usage migrate >&2; return 2 ;;
     esac
   done
-  require_existing_dir "$TARGET_ARG" "Target" || return $?
 
-  local repo_dir="$DOTFILES_DIR" target from_repo=""
-  target="$(resolve_dir_x "$TARGET_ARG")" || return 1
-  target="${target%$'\nx'}"
-  if [[ -z "$from_arg" ]]; then from_repo="$repo_dir"
-  elif [[ -d "$from_arg" ]]; then
-    from_repo="$(resolve_dir_x "$from_arg")" || return 1
-    from_repo="${from_repo%$'\nx'}"
-  elif [[ "$from_arg" == /* ]]; then
-    from_repo="$(dot_inspect - normalize "$from_arg" && printf x)" || return 1
-    from_repo="${from_repo%x}"
-  else
-    from_repo="$(dot_inspect - normalize "$PWD/$from_arg" && printf x)" || return 1
+  local repo_dir="$DOTFILES_DIR" target target_flag alt_target from_repo="$DOTFILES_DIR"
+  resolve_target "$TARGET_ARG" || return $?
+  if [[ -d "$from_arg" ]]; then
+    phys_dir from_repo "$from_arg" || return 1
+  elif [[ -n "$from_arg" ]]; then
+    [[ "$from_arg" == /* ]] || from_arg="$PWD/$from_arg"
+    from_repo="$(dot_inspect normalize "$from_arg" && printf x)" || return 1
     from_repo="${from_repo%x}"
   fi
-  [[ -n "$from_repo" ]] || { print_err "Failed to normalize --from path: $from_arg"; return 1; }
 
   dot_mktemp_dir migrate || return 1
   local cmd_tmp="$_DOT_CMD_TMP"
-  dot_inspect "$cmd_tmp/scan" migrate-scan "$repo_dir" "$target" "$from_repo" || return 1
+  dot_inspect migrate-scan "$repo_dir" "$target" "$from_repo" >"$cmd_tmp/scan" || return 1
   local matches=() conflicts=() tag val
   while IFS= read -r -d '' tag && IFS= read -r -d '' val; do
     if [[ "$tag" == "M" ]]; then matches+=("$val"); else conflicts+=("$val"); fi
@@ -50,11 +43,7 @@ cmd_migrate() {
   else
     local backup_dir="" rel full link_text gc_tmp parent_dir dst
     if ((apply)); then
-      backup_dir="$(make_backup_dir "$target" stow-migration)" || return 1
-      backup_dir="${backup_dir%x}"
-      if [[ -z "$backup_dir" || ! -d "$backup_dir" ]]; then
-        print_err "Failed to create backup directory in $target"; return 1
-      fi
+      make_backup_dir backup_dir "$target" stow-migration || return 1
       print_step "Backing up legacy symlinks to $backup_dir"
     else
       print_plan "Dry run (pass --apply to back up and detach these legacy symlinks from $from_repo):"

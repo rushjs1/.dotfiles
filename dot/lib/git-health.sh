@@ -2,24 +2,6 @@
 # Target-scoped Git configuration health check for `dot doctor`.
 # Isolates Git with env -i and canonicalized GIT_CEILING_DIRECTORIES.
 
-make_isolated_git_root() {
-  local base="${TMPDIR:-/tmp}" root="" phys=""
-  if [[ "$base" == *:* ]]; then base="/tmp"; fi
-  root="$(mktemp -d "$base/dot-doctor-git.XXXXXX")" || return 1
-  [[ -n "$root" && -d "$root" ]] || return 1
-  phys="$(resolve_dir_x "$root")" || { rmdir -- "$root" 2>/dev/null || true; return 1; }
-  root="${phys%$'\nx'}"
-  if [[ "$root" == *:* ]]; then
-    rmdir -- "$root" 2>/dev/null || true
-    root="$(mktemp -d /tmp/dot-doctor-git.XXXXXX)" || return 1
-    [[ -n "$root" && -d "$root" ]] || return 1
-    phys="$(resolve_dir_x "$root")" || { rmdir -- "$root" 2>/dev/null || true; return 1; }
-    root="${phys%$'\nx'}"
-  fi
-  mkdir -p "$root/work" || { rm -rf -- "$root" 2>/dev/null || true; return 1; }
-  printf '%sx' "$root"
-}
-
 _doc_git() {
   local iso_root="$1" target="$2"; shift 2
   env -i PATH="$PATH" HOME="$target" XDG_CONFIG_HOME="$target/.config" \
@@ -36,9 +18,9 @@ check_target_git_health() {
   if [[ -L "$gc" ]]; then
     local is_repo is_leg
     gc_dest="$(readlink "$gc")"
-    is_repo="$(dot_inspect - repo-link "$gc" "$repo_dir")" || return 1
+    is_repo="$(dot_inspect repo-link "$gc" "$repo_dir")" || return 1
     if [[ "$is_repo" == "1" ]]; then
-      is_leg="$(dot_inspect - is-legacy-config "$repo_dir" "$target" ".gitconfig")" || return 1
+      is_leg="$(dot_inspect is-legacy-config "$repo_dir" "$target" ".gitconfig")" || return 1
       if [[ "$is_leg" == "1" ]]; then
         doc_fail "~/.gitconfig is a legacy symlink into this repository ($gc_dest). Run dot/bin/dot migrate --apply$target_flag so git config --global stays local."
       else
@@ -90,12 +72,10 @@ check_target_git_health() {
 
   local gname="" gemail="" gorig="" has_name=0 has_email=0 has_inc_if=""
   if _doc_git "$iso_root" "$target" config --includes --show-origin -z --get user.name >"$id_f" 2>/dev/null; then
-    has_name=1; gname="$(perl -0777 -ne 'my @f=split/\0/; print $f[1] if @f>=2' -- "$id_f")"
+    has_name=1; { IFS= read -r -d '' gorig; IFS= read -r -d '' gname; } <"$id_f"
   fi
   if _doc_git "$iso_root" "$target" config --includes --show-origin -z --get user.email >"$id_f" 2>/dev/null; then
-    has_email=1
-    gorig="$(perl -0777 -ne 'my @f=split/\0/; print $f[0] if @f>=1' -- "$id_f")"
-    gemail="$(perl -0777 -ne 'my @f=split/\0/; print $f[1] if @f>=2' -- "$id_f")"
+    has_email=1; { IFS= read -r -d '' gorig; IFS= read -r -d '' gemail; } <"$id_f"
   fi
 
   if [[ -n "$gname" && -n "$gemail" ]]; then
@@ -105,7 +85,7 @@ check_target_git_health() {
   else
     has_inc_if="$(_doc_git "$iso_root" "$target" config --includes --name-only --get-regexp '^includeif\.' 2>/dev/null || true)"
     if [[ -n "$has_inc_if" ]]; then
-      doc_info "No default Git identity outside conditional roots (includeIf configured; verify inside a repo with git config --show-origin --get user.email)"
+      print_info "No default Git identity outside conditional roots (includeIf configured; verify inside a repo with git config --show-origin --get user.email)"
     else
       doc_warn "Default Git user.name or user.email is unset (see examples/git/README.md)"
     fi

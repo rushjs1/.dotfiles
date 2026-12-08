@@ -14,6 +14,7 @@ my %PROFILE_PKGS = (
   omarchy  => [qw(common full omarchy)],
   client   => [qw(common client)],
 );
+sub profile_pkgs { @{ $PROFILE_PKGS{$_[0]} or die "Unknown profile: $_[0]\n" } }
 my @SKILL_ROOTS = qw(.agents/skills .claude/skills .gemini/config/skills .pi/agent/skills);
 my @CLIENT_SKILLS = qw(handoffs incremental-commits simplification);
 my %SHARED_CONTAINERS = map { $_ => 1 } (
@@ -100,9 +101,9 @@ sub _lstat_ok {
   die "Cannot inspect $_[0]: $!\n";
 }
 
-sub _stat_info {
-  return (1, (-f _ ? 1 : 0), (-d _ ? 1 : 0)) if stat($_[0]);
-  return (0, 0, 0) if $!{ENOENT} || $!{ENOTDIR};
+sub _stat_type {
+  return (-f _ ? 'f' : -d _ ? 'd' : 'o') if stat($_[0]);
+  return '' if $!{ENOENT} || $!{ENOTDIR};
   die "Cannot inspect $_[0]: $!\n";
 }
 
@@ -320,20 +321,14 @@ sub selected_skills {
   return @CLIENT_SKILLS if $profile eq 'client';
   return () unless -d "$repo/skills";
   opendir(my $dh, "$repo/skills") or die "Cannot read $repo/skills: $!\n";
-  my @sk;
-  for my $name (sort readdir($dh)) {
-    next if $name =~ /^\./;
-    my ($exists, $is_file) = _stat_info("$repo/skills/$name/SKILL.md");
-    push @sk, $name if $exists && $is_file;
-  }
+  my @sk = grep { !/^\./ && _stat_type("$repo/skills/$_/SKILL.md") eq 'f' } sort readdir($dh);
   closedir($dh);
   return @sk;
 }
 
 sub detect_profile_detail {
   my ($repo, $target) = @_;
-  my (%has, $incomplete);
-  $incomplete = 0;
+  my ($incomplete, %has) = (0);
   for my $rel (managed_symlinks($repo, $target, \$incomplete)) {
     my $p = owner_pkg($repo, $target, $rel);
     $has{$p} = 1 if defined $p;
@@ -343,11 +338,6 @@ sub detect_profile_detail {
            : $has{client}  ? 'client'
            : $has{full}    ? 'full' : 'none';
   return ($prof, $incomplete);
-}
-
-sub detect_profile {
-  my ($prof) = detect_profile_detail(@_);
-  return $prof;
 }
 
 sub is_verified_client_home {
@@ -385,8 +375,8 @@ sub is_stale {
   my ($repo, $target, $rel, $pkg_set) = @_;
   my $pkg = owner_pkg($repo, $target, $rel);
   return 0 unless defined $pkg && $pkg_set->{$pkg};
-  my ($exists, undef, $is_dir) = _stat_info("$target/$rel");
-  return (!$exists || $is_dir) ? 1 : 0;
+  my $type = _stat_type("$target/$rel");
+  return ($type eq '' || $type eq 'd') ? 1 : 0;
 }
 
 sub classify_link {
@@ -400,13 +390,13 @@ sub classify_link {
 
 sub collect_inventory {
   my ($repo, $target, $profile, $allow_dangling) = @_;
-  my $pkgs = $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n";
-  my %pkg_set = map { $_ => 1 } @$pkgs;
+  my @pkgs = profile_pkgs($profile);
+  my %pkg_set = map { $_ => 1 } @pkgs;
   my @skills = selected_skills($repo, $profile);
   my (%seen, %anc_seen, @blockers, @miss_cfg, @miss_sk);
   my ($tot_cfg, $lnk_cfg, $tot_sk, $lnk_sk) = (0, 0, 0, 0);
 
-  for my $pkg (@$pkgs) {
+  for my $pkg (@pkgs) {
     my $root = "$repo/home/$pkg";
     if (!-d $root) { push @blockers, ['fatal_missing_pkg', $pkg, $root]; next; }
     for my $rel (walk_files($root)) {
@@ -464,10 +454,7 @@ sub collect_inventory {
 
 sub _skill_link_is_stale {
   my ($repo, $full, $name, $sel_ref, $is_client_home) = @_;
-  my ($target_exists) = _stat_info($full);
-  return 1 if !$target_exists;
-  my ($md_exists, $md_is_file) = _stat_info("$repo/skills/$name/SKILL.md");
-  return 1 if !$md_exists || !$md_is_file;
+  return 1 if _stat_type($full) eq '' || _stat_type("$repo/skills/$name/SKILL.md") ne 'f';
   return ($is_client_home && !$sel_ref->{$name}) ? 1 : 0;
 }
 
@@ -491,6 +478,19 @@ sub owned_skills {
   return @out;
 }
 
+sub missing_skill_links {
+  my ($repo, $target, $profile) = @_;
+  my @skills = selected_skills($repo, $profile);
+  my @out;
+  for my $root (@SKILL_ROOTS) {
+    for my $name (@skills) {
+      my $exp = "$repo/skills/$name";
+      push @out, [$root, $name, $exp] unless link_points_to("$target/$root/$name", $exp, 0);
+    }
+  }
+  return @out;
+}
+
 # --- CLI dispatch ---
 
 my $cmd = shift @ARGV // die "Missing inspect command\n";
@@ -499,69 +499,42 @@ if ($cmd eq 'normalize')           { print normalize_abs_path($ARGV[0]); }
 elsif ($cmd eq 'repo-link')        { print(symlink_points_into_repo($ARGV[0], $ARGV[1]) ? "1\n" : "0\n"); }
 elsif ($cmd eq 'same-path')        { my ($a, $b) = (abs_path($ARGV[0]), abs_path($ARGV[1])); print(defined($a) && defined($b) && $a eq $b ? "1\n" : "0\n"); }
 elsif ($cmd eq 'is-legacy-config') { print(is_legacy_config_link($ARGV[1], $ARGV[2], $ARGV[0]) ? "1\n" : "0\n"); }
-elsif ($cmd eq 'profile') {
-  print detect_profile($ARGV[0], $ARGV[1]), "\n";
-} elsif ($cmd eq 'verified-client') {
-  print(is_verified_client_home($ARGV[0], $ARGV[1]) ? "1\n" : "0\n");
-} elsif ($cmd eq 'legacy-config') {
-  print "$_\0" for list_legacy_config_links($ARGV[1], ($ARGV[2] // '') ne '' ? $ARGV[2] : $ARGV[0]);
-} elsif ($cmd eq 'remove-owned') {
+elsif ($cmd eq 'profile')          { print((detect_profile_detail($ARGV[0], $ARGV[1]))[0], "\n"); }
+elsif ($cmd eq 'verified-client')  { print(is_verified_client_home($ARGV[0], $ARGV[1]) ? "1\n" : "0\n"); }
+elsif ($cmd eq 'legacy-config')    { print "$_\0" for list_legacy_config_links($ARGV[1], $ARGV[0]); }
+elsif ($cmd eq 'missing-skills')   { print "$_->[0]\0$_->[1]\0$_->[2]\0" for missing_skill_links(@ARGV); }
+elsif ($cmd eq 'remove-owned') {
   my ($repo, $target, $profile, $kind, $only_stale, $dry_run, $verified_client) = @ARGV;
-  my %pkg_set = map { $_ => 1 } @{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" };
-  my $verb = $only_stale ? 'PRUNE' : 'UNLINK';
+  my %pkg_set = map { $_ => 1 } profile_pkgs($profile);
+  my @rels;
   if ($kind eq 'cfg') {
-    my @cands = managed_symlinks($repo, $target);
-    for my $rel (@cands) {
-      my $ok = $only_stale ? is_stale($repo, $target, $rel, \%pkg_set)
-             : do { my $p = owner_pkg($repo, $target, $rel); defined $p && $pkg_set{$p} };
-      next unless $ok;
-      if ($dry_run) { print "$verb: $rel\n"; }
-      else { unlink("$target/$rel") or die "Failed to remove $target/$rel: $!\n"; }
-    }
+    @rels = grep {
+      $only_stale ? is_stale($repo, $target, $_, \%pkg_set)
+                  : do { my $p = owner_pkg($repo, $target, $_); defined $p && $pkg_set{$p} }
+    } managed_symlinks($repo, $target);
   } elsif ($kind eq 'skills') {
-    my %sel = map { $_ => 1 } selected_skills($repo, $profile);
-    my $is_client_home = $profile eq 'client'
-      ? (defined($verified_client) ? ($verified_client ? 1 : 0) : is_verified_client_home($repo, $target))
-      : 0;
-    my @cands = owned_skills($repo, $target, $profile, $only_stale, $is_client_home);
-    for my $rel (@cands) {
-      my ($full, $name) = ("$target/$rel", basename($rel));
-      my $stale = _skill_link_is_stale($repo, $full, $name, \%sel, $is_client_home);
-      next unless link_points_to($full, "$repo/skills/$name", 0) && ($only_stale ? $stale : ($sel{$name} || $stale));
-      if ($dry_run) { print "$verb: $rel\n"; }
-      else { unlink($full) or die "Failed to remove $full: $!\n"; }
-    }
+    @rels = owned_skills($repo, $target, $profile, $only_stale, $verified_client);
   } else {
     die "Unknown remove-owned kind: $kind\n";
   }
-} elsif ($cmd eq 'missing-skills') {
-  my ($repo, $target, $profile) = @ARGV;
-  for my $root (@SKILL_ROOTS) {
-    for my $name (selected_skills($repo, $profile)) {
-      my $exp = "$repo/skills/$name";
-      print "$root\0$name\0$exp\0" unless link_points_to("$target/$root/$name", $exp, 0);
-    }
+  for my $rel (@rels) {
+    if ($dry_run) { print(($only_stale ? 'PRUNE' : 'UNLINK') . ": $rel\n"); }
+    else { unlink("$target/$rel") or die "Failed to remove $target/$rel: $!\n"; }
   }
 } elsif ($cmd eq 'preflight') {
   my ($blockers) = collect_inventory(@ARGV);
   print "$_->[0]\0$_->[1]\0$_->[2]\0" for @$blockers;
 } elsif ($cmd eq 'prospective') {
   my ($repo, $target, $profile) = @ARGV;
-  for my $pkg (@{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" }) {
+  for my $pkg (profile_pkgs($profile)) {
     for my $rel (walk_files("$repo/home/$pkg")) {
-      my $exp = "$repo/home/$pkg/$rel";
-      print "LINK: $rel => $exp\n" unless is_stow_canonical_link($repo, $target, $pkg, $rel);
+      print "LINK: $rel => $repo/home/$pkg/$rel\n" unless is_stow_canonical_link($repo, $target, $pkg, $rel);
     }
   }
-  for my $root (@SKILL_ROOTS) {
-    for my $name (selected_skills($repo, $profile)) {
-      my $exp = "$repo/skills/$name";
-      print "LINK: $root/$name => $exp\n" unless link_points_to("$target/$root/$name", $exp, 0);
-    }
-  }
+  print "LINK: $_->[0]/$_->[1] => $_->[2]\n" for missing_skill_links(@ARGV);
 } elsif ($cmd eq 'doctor') {
   my ($repo, $target, $profile) = @ARGV;
-  my %pkg_set = map { $_ => 1 } @{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" };
+  my %pkg_set = map { $_ => 1 } profile_pkgs($profile);
   my ($blockers, $lc, $tc, $mc, $ls, $ts, $ms, $skills) = collect_inventory($repo, $target, $profile, 1);
   my $sc = grep { is_stale($repo, $target, $_, \%pkg_set) } managed_symlinks($repo, $target);
   my $ss = scalar owned_skills($repo, $target, $profile, 1);
@@ -583,8 +556,7 @@ elsif ($cmd eq 'profile') {
   print "C\0$_\0" for @$conflicts;
 } elsif ($cmd eq 'check-backup-item') {
   my ($repo, $target, $profile, $kind, $rel) = @ARGV;
-  die "Usage: check-backup-item REPO TARGET PROFILE KIND REL\n" unless defined $rel;
-  my %pkg_set = map { $_ => 1 } @{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" };
+  my %pkg_set = map { $_ => 1 } profile_pkgs($profile);
   my $op = owner_pkg($repo, $target, $rel);
   my $is_owned_cfg = defined($op) && (!$pkg_set{$op} || is_stow_canonical_link($repo, $target, $op, $rel));
   if ($SHARED_CONTAINERS{$rel} || $SKILL_ANCESTORS{$rel}) { print "disallowed_kind\n"; }
