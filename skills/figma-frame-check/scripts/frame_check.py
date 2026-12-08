@@ -30,6 +30,8 @@ COLORS = {"backgroundColor", "color"}
 FIELDS = PIXELS | COLORS | {"text", "fontWeight"}
 SCHEMA = 1
 LIMIT = 32 * 1024 * 1024
+# Snapshots live outside the repository so every branch and worktree reuses them.
+CACHE = Path(os.environ.get("FIGMA_FRAME_CACHE") or Path.home() / ".cache/figma-frame-check")
 
 
 def need(condition, message):
@@ -66,14 +68,19 @@ def save(path, data):
 
 def mapping(m):
     need(isinstance(m, dict), "expected a mapping object")
-    need(isinstance(m.get("fileKey"), str) and re.fullmatch(r"[a-zA-Z0-9]+", m["fileKey"]),
+    missing = [k for k in ("fileKey", "frameId", "frameSelector", "viewport", "targets") if k not in m]
+    need(not missing, "map is missing " + ", ".join(missing))
+    need(isinstance(m["fileKey"], str) and re.fullmatch(r"[a-zA-Z0-9]+", m["fileKey"]),
          "fileKey must be the Figma file or branch key")
-    need(isinstance(m.get("frameSelector"), str) and m["frameSelector"].strip(), "missing frameSelector")
+    need(isinstance(m["frameSelector"], str) and m["frameSelector"].strip(), "missing frameSelector")
     vp = m["viewport"]
-    need(all(type(vp.get(k)) is int and 0 < vp[k] <= 10000 for k in ("width", "height")),
+    need(isinstance(vp, dict) and all(type(vp.get(k)) is int and 0 < vp[k] <= 10000 for k in ("width", "height")),
          "viewport must have a positive CSS width and height (maximum 10000)")
     targets = m["targets"]
-    need(isinstance(targets, list) and 1 <= len(targets) <= 40, "map 1–40 targets per check")
+    need(isinstance(targets, list) and 1 <= len(targets) <= 40,
+         "map 1–40 targets; split a busier frame across several maps")
+    need(all(isinstance(t, dict) and {"id", "selector", "fields"} <= t.keys() for t in targets),
+         "each target needs id, selector and fields")
     ancestors = m.get("ancestorIds", [])
     need(isinstance(ancestors, list), "ancestorIds must be a list of intermediate Figma layer IDs")
     target_ids = set()
@@ -86,8 +93,58 @@ def mapping(m):
         need(isinstance(t["selector"], str) and t["selector"].strip(), "missing CSS selector")
         f = t["fields"]
         need(isinstance(f, list) and f and len(set(f)) == len(f) and set(f) <= FIELDS,
-             f"invalid fields for {t['id']}: {f}")
+             f"invalid fields for {t['id']}: {f}; choose from {', '.join(sorted(FIELDS))}")
     return m
+
+
+def parse_url(url):
+    """Return (fileKey, nodeId) from a Figma link. A branch link yields the branch key."""
+    url = url.strip()
+    parts = urllib.parse.urlsplit(url if "://" in url else "https://" + url)
+    path = re.fullmatch(r"/(?:design|file|proto)/([A-Za-z0-9]+)(?:/branch/([A-Za-z0-9]+))?(?:/.*)?", parts.path)
+    need(parts.hostname in ("figma.com", "www.figma.com") and path,
+         "expected a figma.com/design/<fileKey>/... link")
+    node = urllib.parse.parse_qs(parts.query).get("node-id", [""])[0]
+    need(node, "the link has no node-id; in Figma, right-click the frame and choose Copy link to selection")
+    # Links write node IDs as 12-345; the API uses 12:345.
+    return path[2] or path[1], node.replace("-", ":")
+
+
+def init(args):
+    key, frame = parse_url(args.url)
+    width, _, height = args.viewport.lower().partition("x")
+    need(width.isdigit() and height.isdigit(), "use --viewport WIDTHxHEIGHT, e.g. 1440x900")
+    m = mapping({"fileKey": key, "frameId": frame, "frameSelector": args.selector,
+                 "viewport": {"width": int(width), "height": int(height)},
+                 "targets": [{"id": frame, "selector": args.selector, "fields": ["width", "height"]}]})
+    folder = args.dir or CACHE / key / re.sub(r"[:;]", "-", frame)
+    path = folder / "map.json"
+    created = not path.exists()
+    report = {"dir": str(folder), "map": str(path), "created": created, "fileKey": key, "frameId": frame,
+              "snapshot": str(folder / "spec.json"), "snapshotExists": False, "ready": False, "figmaCalls": 0}
+    if created:
+        save(path, json.dumps(m, indent=2).encode())
+    else:
+        # Keep the agent's edited targets, but only for the frame this link names.
+        old = read_json(path)
+        need(isinstance(old, dict) and (old.get("fileKey"), old.get("frameId")) == (key, frame),
+             f"{path} belongs to another frame; choose a different --dir")
+        kept = [k for k in ("frameSelector", "viewport") if old.get(k) != m[k]]
+        if kept:
+            report["keptFromExistingMap"] = kept
+    try:
+        s = load_snapshot(folder / "spec.json")
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return report
+    # A snapshot only answers for the targets it was captured with.
+    sha = s.get("referenceSha256")
+    matches = s["map"] == read_json(path)
+    image_ok = not sha or reference_ok(folder, sha)
+    # ready: verify can run from this snapshot without another Figma read.
+    report.update(snapshotExists=True, snapshotMatchesMap=matches, ready=matches and image_ok,
+                  version=s["version"], capturedAt=s.get("observedAt") or s["capturedAt"],
+                  hasReferencePng=bool(sha) and image_ok)
+    return report
 
 
 def ids(m):
@@ -364,9 +421,9 @@ def capture(args):
             observed_at = observed_at.astimezone(timezone.utc).isoformat()
         source = "fig-export" if args.command == "from-fig" else "mcp-read"
     else:
-        tree = ET.fromstring(Path(args.input).read_bytes())
+        frame = outline_frame(Path(args.input).read_text(encoding="utf-8", errors="replace"), m["frameId"])
         outline = {}
-        pending = [tree]
+        pending = [frame]
         while pending:
             element = pending.pop()
             if element.get("hidden") == "true" or element.get("visible") == "false":
@@ -374,8 +431,7 @@ def capture(args):
             if element.get("id"):
                 outline[element.get("id")] = element
             pending.extend(element)
-        frame_size = tree.attrib
-        need(tree.get("id") == m["frameId"], "outline root differs from frameId")
+        frame_size = frame.attrib
         values = {}
         for t in m["targets"]:
             need(set(t["fields"]) <= {"width", "height"}, "outline supports width and height only")
@@ -406,6 +462,37 @@ def capture(args):
         save(args.out.parent / (ref + ".png"), raw)
     save(args.out, json.dumps(snapshot, ensure_ascii=False, indent=2, allow_nan=False).encode())
     return capture_report(snapshot, args.out, calls, size, asset_bytes)
+
+
+# One XML start or end tag. Quoted attribute values may contain ">", as layer names often do.
+TAG = re.compile(r"""<(/?)([A-Za-z][\w:.-]*)(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*(/?)>""")
+
+
+def outline_frame(text, frame_id):
+    """Return the mapped frame from a get_metadata reply, ignoring prose and other layers around it."""
+    def attr(tag, name):
+        found = re.search(r"\s" + name + r"""\s*=\s*("[^"]*"|'[^']*')""", tag)
+        return found and found[1][1:-1]
+
+    ancestors = []
+    for tag in TAG.finditer(text):
+        if tag[1]:
+            if ancestors:
+                ancestors.pop()
+            continue
+        if attr(tag[0], "id") == frame_id:
+            need(not any(attr(a, "hidden") == "true" or attr(a, "visible") == "false" for a in ancestors),
+                 f"frame {frame_id} is inside a hidden layer")
+            depth = 0
+            for t in TAG.finditer(text, tag.start()):
+                if not t[3]:
+                    depth += -1 if t[1] else 1
+                if depth == 0:
+                    return ET.fromstring(text[tag.start():t.end()])
+            raise ValueError("the XML outline is incomplete")
+        if not tag[3]:
+            ancestors.append(tag[0])
+    raise ValueError(f"outline does not contain frame {frame_id}")
 
 
 def reference_ok(folder, sha):
@@ -551,6 +638,11 @@ def verify(args):
         page = browser.new_page(viewport=s["map"]["viewport"], device_scale_factor=1, reduced_motion="reduce")
         response = page.goto(args.url, wait_until="load", timeout=30000)
         need(response is None or response.ok, "implementation page returned an HTTP error")
+        for selector in args.click:
+            try:
+                page.locator(selector).click(timeout=15000)
+            except Exception as exc:
+                raise ValueError(f"could not click {selector}: {str(exc).splitlines()[0]}") from exc
         if args.ready:
             page.locator(args.ready).wait_for(state="visible", timeout=15000)
         page.evaluate("() => document.fonts.ready.then(() => true)")
@@ -577,8 +669,18 @@ def mcp_script(m, page=None, *, render=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    cmd = commands.add_parser("init", help="start map.json from a Figma frame link and report any cached snapshot")
+    cmd.add_argument("--url", required=True, help="Figma link containing node-id")
+    cmd.add_argument("--selector", required=True, help="CSS selector of the element that renders the frame")
+    cmd.add_argument("--viewport", required=True, help="browser size WIDTHxHEIGHT, e.g. 1440x900")
+    cmd.add_argument("--dir", type=Path, help=f"folder for map.json and spec.json (default {CACHE}/<fileKey>/<frameId>)")
+    about = {"sync": "capture through the Figma REST API (needs FIGMA_TOKEN)",
+             "mcp-script": "print read-only JavaScript for the Figma MCP use_figma tool",
+             "import-mcp": "capture from a saved use_figma reply",
+             "import-outline": "capture widths and heights from a saved get_metadata XML outline",
+             "from-fig": "capture from a local .fig export with OpenPencil"}
     for name in ("sync", "mcp-script", "import-mcp", "import-outline", "from-fig"):
-        cmd = commands.add_parser(name)
+        cmd = commands.add_parser(name, help=about[name])
         cmd.add_argument("--map", type=Path, required=True)
         if name == "mcp-script":
             continue
@@ -598,9 +700,11 @@ def main():
             cmd.add_argument("--openpencil", default="openpencil")
         else:
             cmd.add_argument("--input", type=Path, required=True)
-    cmd = commands.add_parser("verify")
+    cmd = commands.add_parser("verify", help="measure the running page against a snapshot (no Figma calls)")
     cmd.add_argument("--url", required=True)
     cmd.add_argument("--snapshot", required=True, type=Path)
+    cmd.add_argument("--click", action="append", default=[], metavar="SELECTOR",
+                     help="click this element after load, before --ready (repeatable, in order)")
     cmd.add_argument("--ready", help="visible CSS selector signalling that this UI state has settled")
     cmd.add_argument("--chromium", help="use an already installed Chromium executable")
     cmd.add_argument("--tolerance", type=float, default=0.5, help="CSS pixel tolerance (default 0.5)")
@@ -617,6 +721,9 @@ def main():
         if args.command == "mcp-script":
             m = mapping(read_json(args.map))
             print(mcp_script(m))
+            return 0
+        if args.command == "init":
+            print(json.dumps(init(args)))
             return 0
         report = verify(args) if args.command == "verify" else capture(args)
         report["elapsedMs"] = round((time.perf_counter() - start) * 1000, 1)

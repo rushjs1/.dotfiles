@@ -1,60 +1,115 @@
 ---
 name: figma-frame-check
-description: Verify a rendered web screen against a scoped, reusable Figma snapshot. Use when Claude Code or Codex repeatedly reads large Figma files during implementation or QA.
+description: Figma frame check. Measure a running web page against one Figma frame (layout, spacing, type, color, copy, pixels) using a saved snapshot, so repeat checks make zero Figma calls. Use when building or reviewing UI from a Figma link or node-id, or when Figma MCP reads of a large file are slow. For a PASS/FAIL report on a branch or worktree, use figma-repo-audit.
 ---
 
-Pick the exact frame, state, theme, and viewport in the ticket. Use the frame link and the implementation's existing stable CSS or test selectors. If the IDs are unknown, call Figma MCP `get_metadata` once on the smallest useful selection. For implementation guidance use `get_design_context` on the relevant child. Keep the existing component, design-token and accessibility requirements.
+# Figma frame check
 
-### Define the evidence
+On a large file, each Figma call can take minutes. This skill reads one frame **once** into a local **snapshot**. After that, it measures the running app against the snapshot in about half a second per check, with zero Figma calls.
 
-Create a JSON map like the example below. Use the branch key for a branch link, and convert numeric node-ID pairs in URLs from hyphens to colons. Map a few properties that matter to the ticket. Choose a frame selector unique on the page. Each layer selector must resolve exactly once within that frame. The same selector can appear in a different screen or sidebar.
+## Figma call budget
+
+Verifying a frame takes two or three Figma reads: `get_metadata` for layer IDs, one capture call, and, for an MCP capture that compares pixels, one saved `get_screenshot`. Scope every read to a node ID.
+
+- Start from a frame link that contains `node-id` (in Figma, right-click the frame and choose **Copy link to selection**). When the request has no link, ask for one. A link is much faster than browsing a large file for the frame.
+- `get_metadata` on the frame is the cheap first read: layer IDs, names, types and sizes.
+- `get_design_context` is for building, and it is the largest and slowest read. Call it on the one child you are building, and narrow to a smaller child when the reply is truncated.
+- Call `get_screenshot` once per frame, either to see it or to save the reference PNG.
+- After capture, the snapshot is the design, and every check reads it. When another skill or a ticket asks you to re-check the page against Figma, run `verify` against the snapshot. Recapture only when the design itself changed.
+- A 429 or rate-limit reply ends Figma reads for this run. Report it, and keep working from the snapshot.
+
+## Setup
+
+`SKILL` is the directory holding this file. Run every command through uv, which supplies Python 3.11+ and the pinned packages.
+
+```sh
+CLI="$SKILL/scripts/frame_check.py"
+uv run --python 3.12 --with playwright==1.65.3 playwright install chromium   # once per machine
+```
+
+## 1. Init
+
+```sh
+uv run "$CLI" init --url 'https://www.figma.com/design/KEY/Name?node-id=12-345' \
+  --selector main --viewport 1440x900
+```
+
+- `--selector` is the CSS selector of the element that renders the frame.
+- `--viewport` is the browser size for this design, usually the frame's width and a typical height.
+- Init reads design, file, prototype and branch links, and makes no Figma call.
+- It writes `map.json` into `dir`. The default `dir` is `~/.cache/figma-frame-check/<fileKey>/<12-345>/`, which every worktree shares. Change the root with `FIGMA_FRAME_CACHE`, or set the folder with `--dir`.
+- An existing map in that folder is kept as it is.
+
+Done when it prints `dir`. Set `DIR` to that path. If `ready` is true and the user did not ask for the latest design, go to step 4. `ready` means a snapshot exists, matches this map and has its PNG.
+
+## 2. Map targets
+
+Map only fields your capture source can read (step 3): a `get_metadata` outline gives `width` and `height`, and every other source gives all fields.
+
+In `$DIR/map.json`, add one target per element the ticket cares about. `id` is the Figma layer ID from the `get_metadata` outline. `selector` finds the same element in the app.
 
 ```json
-{
-  "fileKey": "YourFileOrBranchKey",
-  "frameId": "1:2", "frameSelector": "main",
-  "viewport": {"width": 1440, "height": 900},
-  "targets": [
-    {"id": "1:4", "selector": "[data-testid='checkout-title']", "fields": ["x", "y", "text", "fontSize", "fontWeight", "color"]},
-    {"id": "1:8", "selector": ".checkout-summary", "fields": ["width", "paddingLeft", "borderRadius", "backgroundColor"]}
-  ]
-}
+{"id": "12:350", "selector": "[data-testid='order-title']", "fields": ["text", "fontSize", "fontWeight", "color"]}
 ```
 
-Set `SKILL` to the directory containing this SKILL.md and `CLI="$SKILL/scripts/frame_check.py"` in the shell. Use Python 3.11+. The frame and all mapped nodes must belong to the same design and state. Coordinates are relative to the frame's border box in CSS pixels. Additional fields are `height`, `paddingTop`, `paddingRight` and `paddingBottom`. Colors compare a single opaque sRGB paint. The browser resolves modern CSS color syntax to sRGB. Use visual evidence for translucent layers and layered backgrounds. Text supports original, uppercase and lowercase single runs. Use a frame image for mixed styles or other casing. Width and height refer to the rendered bounding box. Choose a matching browser element for text boxes whose Figma bounds include extra space. The tool checks the fields explicitly listed in the map.
+| Field | Compared as |
+| --- | --- |
+| `x`, `y` | offset from the frame's top-left corner, CSS px |
+| `width`, `height` | rendered box, CSS px |
+| `paddingTop`, `paddingRight`, `paddingBottom`, `paddingLeft` | padding of an auto-layout frame |
+| `fontSize`, `fontWeight` | numbers |
+| `borderRadius` | one uniform radius |
+| `color` (text layers), `backgroundColor` (other layers) | a single opaque solid fill, as `#rrggbb` |
+| `text` | characters, with Figma's uppercase or lowercase setting applied |
 
-### Capture once per design handoff
+- `frameSelector` matches exactly one element on the page. Each target selector matches exactly one element inside it.
+- Use 1–40 targets per map. Each breakpoint and each state (open, error, empty) is its own frame. Split a busier frame across several maps with `--dir`.
+- For text layers, map `text`, `fontSize`, `fontWeight` and `color`. Text box sizes depend on each renderer's font metrics, so map text geometry only for a box with a fixed size in the design.
+- The frame image (a reference PNG) covers what the fields do not: line height, letter spacing, font family, gap, gradients, shadows, translucency, icons and mixed-style text.
 
-Pick the source available to the project. Keep snapshots and PNGs in a private per-project directory. Each command prints a short summary.
+Done when every element the ticket names has a target.
 
-- **Existing remote Figma MCP.** Run `python "$CLI" mcp-script --map map.json`. Send its emitted read-only JavaScript as the code argument to the official `use_figma` tool with the mapped file or branch key. Follow the connected tool's current calling instructions. Save the returned object verbatim as `reply.json`, then run `python "$CLI" import-mcp --map map.json --input reply.json --out spec.json`. The request fingerprint binds facts to the map. If the plugin runtime omits the file key, confirm the tool call addressed the correct file. The remote script records the observation time. MCP observations are unversioned, and capturedAt is the local import time. A saved XML outline can predate its import. Recapture after a design change.
-- **Desktop or read-only MCP with geometry checks.** Call `get_metadata` for the exact frame. Save its XML payload alone, with the frame as its root. Use a map listing only width and height, then run `python "$CLI" import-outline --map map.json --input frame.xml --out spec.json`. An incomplete outline fails the capture.
-- **REST with revision tracking.** With `FIGMA_TOKEN` supplied by the project's secret mechanism and `file_content:read`, run `python "$CLI" sync --map map.json --out spec.json`. This requests the mapped IDs together at depth 1. For nested targets, add intermediate container IDs to an optional `ancestorIds` array in the map. The shallow replies must connect each target to the frame. A scoped MCP outline can supply those IDs. Use `--version VERSION` for a specific revision. Use `--if-current` at a handoff or final review to probe `/meta` (also needs `file_metadata:read`) and fetch nodes only when needed. A changed file revision triggers a scoped refresh even if someone edited another page. A 403, 429, missing layer, or stale version is an error. Observe any reported Retry-After. After a failed refresh, the old file is still the old baseline.
-- **Local .fig export.** With OpenPencil CLI installed, run `python "$CLI" from-fig --fig design.fig --page 'Page name' --map map.json --out spec.json`. Use `--openpencil /path/to/openpencil` if necessary. For exports, fileKey may be a stable alphanumeric local label. Add `--if-current` for repeat checks. The CLI hashes the current file and reuses the snapshot only when the export digest, page, and map match and the saved reference image passes its integrity check. A changed export requires a new capture. For visual checks, add `--render --if-current`. OpenPencil reads properties and renders the 1× frame border box from the same file in one evaluation. A saved PNG from an earlier revision cannot be rebound to a changed export. This establishes freshness against the file on disk. To check for edits in the hosted design, obtain a current export or use the versioned REST path. Third-party import fidelity varies by file and feature. Use an official Figma read if a property or page cannot be interpreted.
+## 3. Capture
 
-With REST, add `--render` to sync to request the frame PNG at exactly the returned file version. With MCP, or when supplying an external reference for an export, get a **1× PNG** of the same frame, revision, theme and state from Figma. Pass `--reference frame.png` to the capture command. Run it with `uv run "$CLI"` when attaching or downloading images so Pillow is available. It stores a content-hashed copy next to the snapshot. Use `--if-current --render` for a version-checked visual refresh. An external PNG relies on the supplying workflow to establish provenance. If identical PNG bytes are supplied across a changed revision in the same snapshot, capture refuses the pairing. Use `--render` to refresh even when the design edit produces identical pixels. Geometry or text alone cannot establish icon fidelity, stacking, clipping, gradients, or shadows.
+Run from `$DIR`, using the first source you have. [references/capture.md](references/capture.md) has each source's flags, freshness rules and errors.
 
-### Verify each implementation edit
+| Source | Command | Reference PNG |
+| --- | --- | --- |
+| `FIGMA_TOKEN` (REST, `file_content:read`) | `uv run "$CLI" sync --map map.json --out spec.json --render` | yes, at the captured version |
+| Figma MCP that offers `use_figma` | `uv run "$CLI" mcp-script --map map.json`, run the output with `use_figma`, save the reply exactly as returned to `reply.json`, then `uv run "$CLI" import-mcp --map map.json --input reply.json --out spec.json` | with `--reference frame.png` |
+| Figma MCP `get_metadata` only | save the outline as `frame.xml`, then `uv run "$CLI" import-outline --map map.json --input frame.xml --out spec.json` | with `--reference frame.png` |
+| Local `.fig` export and OpenPencil | `uv run "$CLI" from-fig --fig design.fig --page 'Page' --map map.json --out spec.json --render` | yes |
 
-Launch the application through its normal entry point. Run the CLI against the rendered route. Use the app's settled-state selector for async screens.
+Done when capture exits 0 and prints its summary. From here on, the snapshot is the design.
+
+## 4. Verify after each edit
 
 ```sh
-uv run "$CLI" verify \
-  --snapshot spec.json --url http://localhost:3000/checkout \
-  --ready '[data-testid="checkout-ready"]' --chromium /usr/bin/chromium
+uv run "$CLI" verify --snapshot "$DIR/spec.json" --url http://localhost:3000/orders \
+  --click 'button[aria-label="Show details"]' --ready '[data-testid="details-open"]' \
+  --evidence-dir ./figma-evidence
 ```
 
-Use the project's Python Playwright environment if available. Omit `--chromium` to use Playwright's installed Chromium. For authenticated or interactive flows, import `check_page(page, snapshot, tolerance, folder)` from the CLI and call it in the existing Python Playwright test after login, state setup and fonts settle. Set the page to the mapped viewport and DPR 1. Pass a snapshot read by `load_snapshot(path)` and its parent directory as `folder`. The UI is measured again on every run. No Figma request occurs during verification.
+- `--click` (repeatable, in order) reaches a state behind clicks. `--ready` waits for a selector that appears once the state has settled. Hover, typing and multi-step states go through figma-repo-audit's `actions`.
+- **Exit codes:**
+  - 0 means every mapped field matched, and the image too if there is one.
+  - 1 means differences. The first 20 are listed with expected and actual values, and `differenceCount` gives the total.
+  - 2 means the check could not run, and the message says why.
+- **Tolerances:**
+  - Geometry tolerance is ±0.5 CSS px (`--tolerance`). figma-repo-audit compares geometry exactly, so pass `--tolerance 0` to preview its result.
+  - Pixels compare exactly. Figma and Chromium smooth text edges differently, so for a frame with text, run once on a render you know is correct. Then set `--max-diff-percent` just above the `visual.changedPercent` it reported. `--channel-tolerance N` (0–255) ignores color shifts of up to N per channel.
+  - Keep icons strict with `--region NODE_ID=0`. The icon's `x`, `y`, `width` and `height` must be mapped.
+  - Flag cut-off labels with `--reject-truncation NODE_ID`.
+- `--evidence-dir` saves `actual.png` and `report.json`, plus `reference.png` and `diff.png` when the snapshot has an image.
+- **Logged-in flows:** from an existing Python Playwright test, add `$SKILL/scripts` to `sys.path` and `from frame_check import check_page, load_snapshot`. After login, call `check_page(page, load_snapshot(path), 0.5, path.parent)` with the snapshot's viewport and a device scale factor of 1.
 
-Exit 0 means the mapped checks passed against the stated capture. Exit 1 reports differences. Exit 2 means verification could not complete. Pixel geometry defaults to ±0.5 CSS px. Image comparison defaults to exact pixels composited on white. Calibrate `--channel-tolerance` and `--max-diff-percent` on known-good renders with the same browser and fonts. For a small icon or other critical region, map its design `x`, `y`, `width` and `height`. Add repeatable `--region NODE_ID=PERCENT` to apply a separate changed-pixel allowance inside those coordinates. Measure a known-good render and a seeded defect before adopting thresholds for that region. When the full label must fit, map its text and add repeatable `--reject-truncation TEXT_NODE_ID`. This flags CSS ellipsis or line clamp overflowing the mapped element. Use visual evidence for clipping by other elements or obscured text. In the result, `visual: null` means there was no image comparison. Report the revision or capture time, covered properties and visual status. Escalate persistent differences to a targeted Figma screenshot or design-context call. Use `--evidence-dir DIR` to save the actual Chromium frame, the checked reference, the changed-pixel overlay and the report in a new run directory. A dimension mismatch produces the two images and their sizes. Recheck freshness before claiming a match to the current design.
+Done when verify exits 0, or every difference it reports is fixed or explained.
 
-### Measure a client's live MCP path
+## 5. Report
 
-Run the adjacent `scripts/mcp_probe.py` with uv to time actual reads. Start with one call. On desktop, open the intended file or branch in Figma and enable its local MCP server. Desktop tool versions that omit fileKey address the open file. Remote mode requires an authorized MCP OAuth bearer in `FIGMA_MCP_ACCESS_TOKEN`. The REST personal access token is a separate credential. If the agent client manages OAuth internally, measure with its native tool logs or use the MCP capture workflow above.
+Report:
+- the snapshot's `version`; for sources without versions, when Figma was read (`sourceObservedAt`, else `capturedAt`),
+- the number of fields checked,
+- whether pixels were compared (`"visual": null` means they were not).
 
-```sh
-uv run "$SKILL/scripts/mcp_probe.py" --server desktop --map map.json \
-  --tool get_metadata --save-outline frame.xml --out metadata-timing.json
-```
-
-Use `--tool get_design_context` or `--tool get_screenshot` on the same frame to time those steps individually when the existing skill uses them. Tool result sizes are serialized JSON bytes. Record agent input tokens, retries, and total elapsed time from the agent runner separately. Time capture and screenshot refresh as part of the first pass and time the local browser check on each subsequent edit.
+If a difference persists and the snapshot may be stale, refresh it (step 3). Escalate to a `get_screenshot` or `get_design_context` call only on that one layer.
