@@ -76,8 +76,12 @@ target="$(CDPATH= cd -- "$target_arg" && pwd -P && printf x)"
 target="${target%$'\nx'}"
 target_flag="$(format_target_flag "$target")"
 
-non_repo_dir="$(mktemp -d "${TMPDIR:-/tmp}/dot-doctor-git.XXXXXX")"
-trap 'rm -rf -- "$non_repo_dir"' EXIT
+non_repo_base="${TMPDIR:-/tmp}"
+[[ "$non_repo_base" == *:* ]] && non_repo_base="/tmp"
+non_repo_root="$(mktemp -d "$non_repo_base/dot-doctor-git.XXXXXX")"
+non_repo_dir="$non_repo_root/work"
+mkdir -p "$non_repo_dir"
+trap 'rm -rf -- "$non_repo_root"' EXIT
 
 ok_count=0
 warn_count=0
@@ -311,14 +315,25 @@ fi
 
 gitconfig_path="$target/.gitconfig"
 symlink_points_into_repo() {
-  perl -e '
+  perl -MCwd=abs_path -MFile::Basename=dirname -e '
     use strict;
     use warnings;
-    use File::Basename qw(dirname);
     my ($link, $repo) = @ARGV;
+    my $repo_abs = abs_path($repo);
+    $repo_abs = $repo unless defined $repo_abs;
+    $repo_abs =~ s{/*$}{};
+
+    # Resolve real target first when readable (catches directory aliases to repo).
+    my $real = abs_path($link);
+    if (defined $real) {
+      exit(($real eq $repo_abs || index($real, $repo_abs . "/") == 0) ? 0 : 1);
+    }
+
+    # Dangling symlink fallback: resolve longest existing ancestor, then append lexical tail.
     my $dest = readlink($link);
     exit 1 unless defined $dest;
-    my $raw = ($dest =~ m{^/}) ? $dest : dirname($link) . "/" . $dest;
+    my $link_dir = dirname($link);
+    my $raw = ($dest =~ m{^/}) ? $dest : "$link_dir/$dest";
     my @out;
     for my $seg (split m{/}, $raw, -1) {
       next if $seg eq "" || $seg eq ".";
@@ -328,81 +343,117 @@ symlink_points_into_repo() {
         push @out, $seg;
       }
     }
-    my $resolved = "/" . join("/", @out);
-    $repo =~ s{/*$}{};
-    exit(($resolved eq $repo || index($resolved, $repo . "/") == 0) ? 0 : 1);
+    my @tail;
+    while (@out) {
+      my $prefix = "/" . join("/", @out);
+      my $p_abs = abs_path($prefix);
+      if (defined $p_abs) {
+        my $combined = @tail ? "$p_abs/" . join("/", @tail) : $p_abs;
+        exit(($combined eq $repo_abs || index($combined, $repo_abs . "/") == 0) ? 0 : 1);
+      }
+      unshift @tail, pop @out;
+    }
+    my $resolved = "/" . join("/", @tail);
+    exit(($resolved eq $repo_abs || index($resolved, $repo_abs . "/") == 0) ? 0 : 1);
   ' "$1" "$2"
 }
 
+run_doctor_git() {
+  env -i \
+    PATH="$PATH" \
+    HOME="$target" \
+    XDG_CONFIG_HOME="$target/.config" \
+    GIT_CONFIG_NOSYSTEM=1 \
+    GIT_CEILING_DIRECTORIES="$non_repo_root" \
+    git -C "$non_repo_dir" "$@"
+}
+
+gitconfig_usable=0
 if [[ -L "$gitconfig_path" ]]; then
   gc_dest="$(readlink "$gitconfig_path")"
   if symlink_points_into_repo "$gitconfig_path" "$repo_dir"; then
-    say_fail "~/.gitconfig is a symlink into this repository ($gc_dest). Run dot/bin/dot migrate --apply$target_flag so git config --global stays local."
+    if is_legacy_config_link ".gitconfig" "$repo_dir"; then
+      say_fail "~/.gitconfig is a legacy symlink into this repository ($gc_dest). Run dot/bin/dot migrate --apply$target_flag so git config --global stays local."
+    else
+      say_fail "~/.gitconfig is a symlink into this repository ($gc_dest). Replace it with a regular local copy (see examples/git/README.md) so git config --global never edits tracked files."
+    fi
   else
     say_warn "~/.gitconfig is a symlink -> $gc_dest (keep ~/.gitconfig as a regular local file)"
+    [[ -f "$gitconfig_path" ]] && gitconfig_usable=1
   fi
 elif [[ ! -e "$gitconfig_path" ]]; then
   say_warn "Local ~/.gitconfig not found (run dot/bin/dot init$target_flag or see examples/git/README.md)"
+  gitconfig_usable=1
 elif [[ ! -f "$gitconfig_path" ]]; then
   say_fail "~/.gitconfig exists but is not a regular file"
-elif ! command -v git >/dev/null 2>&1; then
-  say_fail "Cannot validate ~/.gitconfig because git is not installed"
 else
-  git_list_out=""
-  if ! git_list_out="$(
-    env -i PATH="$PATH" HOME="$target" XDG_CONFIG_HOME="$target/.config" GIT_CONFIG_NOSYSTEM=1 \
-      git -C "$non_repo_dir" config --includes --list --show-origin 2>&1
-  )"; then
-    say_fail "Malformed Git configuration under $target ($git_list_out)"
-  else
-    say_ok "Local ~/.gitconfig is a valid regular file"
+  gitconfig_usable=1
+fi
 
-    if perl -MCwd=abs_path -e '
-      use strict;
-      use warnings;
-      my ($expected_src, $target_inc, $out) = @ARGV;
-      my $exp_abs = abs_path($expected_src);
-      for my $line (split /\n/, $out) {
-        if ($line =~ /^file:([^\t]+)\t/) {
-          my $origin = $1;
-          if ($origin eq $target_inc || $origin eq $expected_src) {
+if ((gitconfig_usable)); then
+  if ! command -v git >/dev/null 2>&1; then
+    say_fail "Cannot validate Git configuration because git is not installed"
+  else
+    git_list_file="$(mktemp "$non_repo_root/git-list.XXXXXX")"
+    git_err_file="$(mktemp "$non_repo_root/git-err.XXXXXX")"
+    if ! run_doctor_git config --includes --list --show-origin -z >"$git_list_file" 2>"$git_err_file"; then
+      git_err="$(cat "$git_err_file")"
+      say_fail "Malformed Git configuration under $target ($git_err)"
+    else
+      if [[ -f "$gitconfig_path" && ! -L "$gitconfig_path" ]]; then
+        say_ok "Local ~/.gitconfig is a valid regular file"
+      fi
+
+      if perl -MCwd=abs_path -e '
+        use strict;
+        use warnings;
+        my ($expected_src, $target_inc, $list_file) = @ARGV;
+        open my $fh, "<", $list_file or exit 1;
+        local $/;
+        my $data = <$fh>;
+        close $fh;
+        my $exp_abs = abs_path($expected_src);
+        my @fields = split /\0/, $data;
+        for (my $i = 0; $i + 1 < @fields; $i += 2) {
+          my $orig = $fields[$i];
+          next unless $orig =~ /^file:(.*)$/s;
+          my $path = $1;
+          if ($path eq $target_inc || $path eq $expected_src) {
             exit 0;
           }
-          my $orig_abs = abs_path($origin);
-          if (defined $orig_abs && defined $exp_abs && $orig_abs eq $exp_abs) {
+          my $p_abs = abs_path($path);
+          if (defined $p_abs && defined $exp_abs && $p_abs eq $exp_abs) {
             exit 0;
           }
         }
-      }
-      exit 1;
-    ' "$repo_dir/home/common/.config/dotfiles/git.inc" "$git_inc_path" "$git_list_out"; then
-      say_ok "Shared Git fragment (~/.config/dotfiles/git.inc) actively included by Git"
-    else
-      say_warn "Local ~/.gitconfig does not include ~/.config/dotfiles/git.inc (see examples/git/README.md)"
-    fi
+        exit 1;
+      ' "$repo_dir/home/common/.config/dotfiles/git.inc" "$git_inc_path" "$git_list_file"; then
+        say_ok "Shared Git fragment (~/.config/dotfiles/git.inc) actively included by Git"
+      elif [[ -e "$gitconfig_path" ]]; then
+        say_warn "Local ~/.gitconfig does not include ~/.config/dotfiles/git.inc (see examples/git/README.md)"
+      fi
 
-    git_name_line="$(
-      env -i PATH="$PATH" HOME="$target" XDG_CONFIG_HOME="$target/.config" GIT_CONFIG_NOSYSTEM=1 \
-        git -C "$non_repo_dir" config --includes --show-origin --get user.name 2>/dev/null || true
-    )"
-    git_email_line="$(
-      env -i PATH="$PATH" HOME="$target" XDG_CONFIG_HOME="$target/.config" GIT_CONFIG_NOSYSTEM=1 \
-        git -C "$non_repo_dir" config --includes --show-origin --get user.email 2>/dev/null || true
-    )"
-    if [[ -n "$git_name_line" && -n "$git_email_line" ]]; then
-      git_name="${git_name_line#*$'\t'}"
-      git_email="${git_email_line#*$'\t'}"
-      git_origin="${git_email_line%%$'\t'*}"
-      say_ok "Default Git identity: $git_name <$git_email> ($git_origin)"
-    else
-      has_include_if="$(
-        env -i PATH="$PATH" HOME="$target" XDG_CONFIG_HOME="$target/.config" GIT_CONFIG_NOSYSTEM=1 \
-          git -C "$non_repo_dir" config --file "$gitconfig_path" --name-only --get-regexp '^includeif\.' 2>/dev/null || true
-      )"
-      if [[ -n "$has_include_if" ]]; then
-        say_info "No default Git identity outside conditional roots (includeIf configured; verify inside a repo with git config --show-origin --get user.email)"
+      git_id_file="$(mktemp "$non_repo_root/git-id.XXXXXX")"
+      git_name=""
+      git_email=""
+      git_origin=""
+      if run_doctor_git config --includes --show-origin -z --get user.name >"$git_id_file" 2>/dev/null; then
+        git_name="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[1] if @f >= 2' "$git_id_file")"
+      fi
+      if run_doctor_git config --includes --show-origin -z --get user.email >"$git_id_file" 2>/dev/null; then
+        git_origin="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[0] if @f >= 1' "$git_id_file")"
+        git_email="$(perl -0777 -ne 'my @f = split /\0/, $_; print $f[1] if @f >= 2' "$git_id_file")"
+      fi
+
+      if [[ -n "$git_name" && -n "$git_email" ]]; then
+        say_ok "Default Git identity: $git_name <$git_email> ($git_origin)"
       else
-        say_warn "Default Git user.name or user.email is unset (see examples/git/README.md)"
+        has_include_if="$(run_doctor_git config --includes --name-only --get-regexp '^includeif\.' 2>/dev/null || true)"
+        if [[ -n "$has_include_if" ]]; then
+          say_info "No default Git identity outside conditional roots (includeIf configured; verify inside a repo with git config --show-origin --get user.email)"
+        else
+          say_warn "Default Git user.name or user.email is unset (see examples/git/README.md)"
+        fi
       fi
     fi
   fi

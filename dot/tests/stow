@@ -1137,9 +1137,37 @@ git -C "$doc_caller_repo" init -q
 git -C "$doc_caller_repo" config user.name 'Caller Repo'
 git -C "$doc_caller_repo" config user.email 'caller@repo.invalid'
 rm -f "$doc_ok/.gitconfig"
-doc_nogit_out="$(cd "$doc_caller_repo" && PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+doc_nogit_out="$(cd "$doc_caller_repo" && TMPDIR="$doc_caller_repo" PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
 grep -qF '[warn] Local ~/.gitconfig not found' <<< "$doc_nogit_out"
-! grep -qF 'caller@repo.invalid' <<< "$doc_nogit_out"
+if grep -qF 'caller@repo.invalid' <<< "$doc_nogit_out"; then
+  printf 'Caller repo identity leaked into dot doctor output even via TMPDIR.\n' >&2
+  exit 1
+fi
+
+# Effective XDG ~/.config/git/config is validated even when ~/.gitconfig is absent.
+cat > "$doc_ok/.config/git/config" <<'EOF'
+[user]
+	name = XDG Only
+	email = xdg-only@example.test
+EOF
+doc_xdg_ok="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+grep -qF 'XDG Only <xdg-only@example.test>' <<< "$doc_xdg_ok"
+printf '[user\n\tbroken\n' > "$doc_ok/.config/git/config"
+if doc_xdg_bad="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
+  printf 'Expected malformed XDG ~/.config/git/config to fail dot doctor even when ~/.gitconfig is absent.\n' >&2
+  exit 1
+fi
+grep -qF '[fail] Malformed Git configuration' <<< "$doc_xdg_bad"
+rm -f "$doc_ok/.config/git/config"
+
+# Empty user.name / user.email values must warn instead of printing [ok] Default Git identity: <>.
+printf '[user]\n\tname = \n\temail = \n' > "$doc_ok/.gitconfig"
+doc_empty_id="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+grep -qF '[warn] Default Git user.name or user.email is unset' <<< "$doc_empty_id"
+if grep -qF 'Default Git identity:' <<< "$doc_empty_id"; then
+  printf 'Empty Git identity values should not report [ok] Default Git identity.\n' >&2
+  exit 1
+fi
 
 # Conditional-only includeIf ~/.gitconfig reports info (not failure) outside work repos.
 cat > "$doc_ok/.gitconfig" <<'EOF'
@@ -1149,9 +1177,12 @@ cat > "$doc_ok/.gitconfig" <<'EOF'
 [includeIf "gitdir:~/work/"]
 	path = ~/.config/git/work.inc
 EOF
-doc_cond_out="$(cd "$doc_caller_repo" && PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
+doc_cond_out="$(cd "$doc_caller_repo" && TMPDIR="$doc_caller_repo" PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"
 grep -qF '[info] No default Git identity outside conditional roots' <<< "$doc_cond_out"
-! grep -qF 'caller@repo.invalid' <<< "$doc_cond_out"
+if grep -qF 'caller@repo.invalid' <<< "$doc_cond_out"; then
+  printf 'Caller repo identity leaked into conditional-only dot doctor output.\n' >&2
+  exit 1
+fi
 
 # Malformed ~/.gitconfig fails doctor.
 printf '[user\n\tbroken\n' > "$doc_ok/.gitconfig"
@@ -1161,15 +1192,39 @@ if doc_badgit="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor persona
 fi
 grep -qF '[fail] Malformed Git configuration' <<< "$doc_badgit"
 
-# Repo-symlinked ~/.gitconfig fails doctor with migrate guidance.
+# Repo-symlinked ~/.gitconfig: legacy link recommends dot migrate; non-legacy repo link (even via directory alias) fails without recommending dot migrate.
 rm -f "$doc_ok/.gitconfig"
 ln -s "$repo_dir/.gitconfig" "$doc_ok/.gitconfig"
 if doc_symgit="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
-  printf 'Expected repo-symlinked ~/.gitconfig to fail dot doctor.\n' >&2
+  printf 'Expected legacy repo-symlinked ~/.gitconfig to fail dot doctor.\n' >&2
   exit 1
 fi
-grep -qF '[fail] ~/.gitconfig is a symlink into this repository' <<< "$doc_symgit"
+grep -qF '[fail] ~/.gitconfig is a legacy symlink into this repository' <<< "$doc_symgit"
 grep -qF 'dot/bin/dot migrate --apply' <<< "$doc_symgit"
+
+doc_repo_alias="$scratch/doc-repo-alias"
+ln -s "$repo_dir" "$doc_repo_alias"
+rm -f "$doc_ok/.gitconfig"
+ln -s "$doc_repo_alias/examples/git/gitconfig.work" "$doc_ok/.gitconfig"
+if doc_nonleg="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor personal --target "$doc_ok" 2>&1)"; then
+  printf 'Expected non-legacy repo-symlinked ~/.gitconfig via directory alias to fail dot doctor.\n' >&2
+  exit 1
+fi
+grep -qF '[fail] ~/.gitconfig is a symlink into this repository' <<< "$doc_nonleg"
+if grep -qF 'dot migrate --apply' <<< "$doc_nonleg"; then
+  printf 'Doctor must not recommend dot migrate --apply for non-legacy repo symlinks.\n' >&2
+  exit 1
+fi
+
+# Trailing newline in --target still recognizes shared git.inc inclusion cleanly via -z origin records.
+doc_nl="$scratch/doc-nl"$'\n'
+mkdir -p "$doc_nl/.config/git"
+"$dot" stow client --target "$doc_nl"
+cp "$repo_dir/examples/git/gitconfig.personal" "$doc_nl/.gitconfig"
+printf '[user]\n\tname = NL User\n\temail = nl@example.test\n' > "$doc_nl/.config/git/personal.inc"
+doc_nl_out="$(PATH="$repo_dir/dot/bin:$doc_stubs:$PATH" "$dot" doctor client --target "$doc_nl" 2>&1)"
+grep -qF '[ok]   Shared Git fragment (~/.config/dotfiles/git.inc) actively included by Git' <<< "$doc_nl_out"
+rm -rf "$doc_nl"
 
 # Read-only guarantee on empty target + missing links fail cleanly without creating files.
 doc_empty="$scratch/doc-empty"
@@ -1197,7 +1252,7 @@ grep -qF '[fail] Mixed profile links detected' <<< "$doc_mix_out"
 # Missing required tool (stow) fails doctor without crashing.
 doc_nostow="$scratch/doc-nostow"
 mkdir -p "$doc_nostow"
-for tool in bash env git zsh nvim perl find awk grep rm mv mktemp uname readlink dirname basename; do
+for tool in bash env git zsh nvim perl find awk grep rm mv mktemp mkdir cat uname readlink dirname basename; do
   real_tool="$(command -v "$tool" 2>/dev/null || true)"
   [[ -n "$real_tool" ]] && ln -s "$real_tool" "$doc_nostow/$tool"
 done
@@ -1329,7 +1384,10 @@ if HOME="$in_part_home" PATH="$in_part_stubs:$PATH" "$dot" init personal --skip-
   exit 1
 fi
 assert_linked_to "$in_part_home/.zshrc" "$repo_dir/home/full/.zshrc"
-! grep -qF 'nvm-should-not-run' "$init_log"
+if grep -qF 'nvm-should-not-run' "$init_log"; then
+  printf 'NVM must not run after partial brew bundle failure.\n' >&2
+  exit 1
+fi
 
 # 15f. Missing stow refuses cleanly before moving any backups.
 in_nostow_bin="$scratch/init-nostow-bin"
@@ -1454,6 +1512,75 @@ if rc != 0:
     sys.exit(rc)
 PY
   [[ ! -e "$pty_eof/.gitconfig" && ! -e "$pty_eof/.config/git/personal.inc" ]]
+
+  # Existing directory at personal.inc must be rejected before creating ~/.gitconfig; missing git fallback quotes '#' safely.
+  pty_dirfrag="$scratch/init-pty-dirfrag"
+  mkdir -p "$pty_dirfrag/.config/git/personal.inc"
+  python3 - "$dot" "$pty_dirfrag" "$init_stubs:$PATH" <<'PY'
+import os, pty, select, subprocess, sys, time
+dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
+master, slave = pty.openpty()
+env = dict(os.environ, HOME=home, PATH=path)
+p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+buf = b''
+sent = set()
+deadline = time.time() + 20
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.1)
+    if r:
+        try: chunk = os.read(master, 4096)
+        except OSError: break
+        if not chunk: break
+        buf += chunk
+        if b'[personal/work/both/skip]' in buf and 'm' not in sent:
+            os.write(master, b'personal\n'); sent.add('m')
+    if p.poll() is not None: break
+os.close(master)
+rc = p.wait(timeout=5)
+if rc != 0:
+    sys.stderr.write(buf.decode('utf-8', 'replace')); sys.exit(rc)
+PY
+  [[ ! -e "$pty_dirfrag/.gitconfig" ]]
+
+  pty_nogit_bin="$scratch/init-pty-nogit-bin"
+  pty_nogit_home="$scratch/init-pty-nogit-home"
+  mkdir -p "$pty_nogit_bin" "$pty_nogit_home"
+  for tool in bash env stow perl find awk grep rm mv mktemp mkdir cp ln chmod readlink dirname basename date; do
+    real_tool="$(command -v "$tool" 2>/dev/null || true)"
+    [[ -n "$real_tool" ]] && ln -s "$real_tool" "$pty_nogit_bin/$tool"
+  done
+  cp "$init_stubs/uname" "$pty_nogit_bin/uname"
+  python3 - "$dot" "$pty_nogit_home" "$pty_nogit_bin" <<'PY'
+import os, pty, select, subprocess, sys, time
+dot, home, path = sys.argv[1], sys.argv[2], sys.argv[3]
+master, slave = pty.openpty()
+env = dict(os.environ, HOME=home, PATH=path)
+p = subprocess.Popen([dot, 'init', 'client', '--skip-packages'], stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+buf = b''
+sent = set()
+deadline = time.time() + 20
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.1)
+    if r:
+        try: chunk = os.read(master, 4096)
+        except OSError: break
+        if not chunk: break
+        buf += chunk
+        if b'[personal/work/both/skip]' in buf and 'm' not in sent:
+            os.write(master, b'personal\n'); sent.add('m')
+        if b'Personal Git user.name:' in buf and 'pn' not in sent:
+            os.write(master, b'Carey #2\n'); sent.add('pn')
+        if b'Personal Git user.email:' in buf and 'pe' not in sent:
+            os.write(master, b'carey@fixture.test\n'); sent.add('pe')
+    if p.poll() is not None: break
+os.close(master)
+rc = p.wait(timeout=5)
+if rc != 0:
+    sys.stderr.write(buf.decode('utf-8', 'replace')); sys.exit(rc)
+PY
+  [[ "$(git config --file "$pty_nogit_home/.config/git/personal.inc" --get user.name)" == "Carey #2" ]]
 fi
 
 # 15j. Real zsh PATH wiring puts ~/.dotfiles/dot/bin ahead of Graphviz 'dot'.
@@ -1467,7 +1594,10 @@ if command -v zsh >/dev/null 2>&1; then
   zsh -n "$repo_dir/home/full/.zshrc" "$repo_dir/home/omarchy/.config/zsh/config.linux"
   grep -qF '.dotfiles/dot/bin' "$repo_dir/home/full/.zshrc"
   grep -qF '.dotfiles/dot/bin' "$repo_dir/home/omarchy/.config/zsh/config.linux"
-  ! grep -qF '.dotfiles/dot/bin' "$repo_dir/home/client/.zshrc"
+  if grep -qF '.dotfiles/dot/bin' "$repo_dir/home/client/.zshrc"; then
+    printf 'client .zshrc should not add ~/.dotfiles/dot/bin to PATH.\n' >&2
+    exit 1
+  fi
   if [[ -r /etc/os-release ]] && (ID=""; source /etc/os-release && [[ "${ID:-}" == "omarchy" ]]); then
     "$dot" stow omarchy --target "$zsh_path_home"
     resolved_dot="$(HOME="$zsh_path_home" PATH="$zsh_gv:$PATH" zsh -i -c 'command -v dot' 2>/dev/null | tail -n 1)"
@@ -1647,8 +1777,51 @@ if HOME="$up_home" PATH="$up_nostow" "$up_work/dot/bin/dot" update --skip-pull -
   exit 1
 fi
 
-# 16g. Post-update dot doctor failure propagates non-zero exit code.
+# 16g. Upstream commit starting to track an ignored local file must NOT overwrite it.
+git -C "$up_work" reset --hard -q "$expected_new_head"
+git -C "$up_push" reset --hard -q "$expected_new_head"
+git -C "$up_push" push -q --force origin "$up_branch"
+printf 'cache.local\n' > "$up_push/.gitignore"
+git -C "$up_push" add .gitignore
+git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'add gitignore'
+git -C "$up_push" push -q origin "$up_branch"
+HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages >/dev/null
+
+printf 'precious-local-cache\n' > "$up_work/cache.local"
+printf 'upstream-cache\n' > "$up_push/cache.local"
+git -C "$up_push" add -f cache.local
+git -C "$up_push" -c user.name=t -c user.email=t@example.com commit -q -m 'track cache.local upstream'
+git -C "$up_push" push -q origin "$up_branch"
+ign_head_before="$(git -C "$up_work" rev-parse HEAD)"
+if ign_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages 2>&1)"; then
+  printf 'Expected dot update to refuse overwriting ignored local cache.local.\n' >&2
+  exit 1
+fi
+grep -qF 'would overwrite ignored local file' <<< "$ign_out"
+[[ "$(cat "$up_work/cache.local")" == "precious-local-cache" ]]
+[[ "$(git -C "$up_work" rev-parse HEAD)" == "$ign_head_before" ]]
+rm -f "$up_work/cache.local"
+
+# 16g-ahead. Local commit ahead of upstream is already up to date (not falsely diverged).
+git -C "$up_work" pull -q --ff-only
+printf 'local-ahead\n' > "$up_work/local-ahead.txt"
+git -C "$up_work" add local-ahead.txt
+git -C "$up_work" -c user.name=t -c user.email=t@example.com commit -q -m 'local ahead commit'
+ahead_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages)"
+grep -qF 'Checkout already up to date' <<< "$ahead_out"
+
+# 16h. Malformed $HOME/.gitconfig must NOT bypass the dirty checkout guard in dot update.
+printf 'dirty-while-malformed\n' > "$up_work/home/common/dirty.txt"
 printf '[user\n\tbroken\n' > "$up_home/.gitconfig"
+: > "$up_log"
+if mal_up_out="$(HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-packages 2>&1)"; then
+  printf 'Expected malformed $HOME/.gitconfig + dirty checkout to fail dot update before restow.\n' >&2
+  exit 1
+fi
+[[ ! -e "$up_home/dirty.txt" && ! -L "$up_home/dirty.txt" ]]
+rm -f "$up_work/home/common/dirty.txt"
+
+# 16i. Post-update dot doctor failure propagates non-zero exit code.
 if HOME="$up_home" PATH="$up_stubs:$PATH" "$up_work/dot/bin/dot" update --skip-pull --skip-packages >/dev/null 2>&1; then
   printf 'Expected failing post-update dot doctor to fail dot update.\n' >&2
   exit 1

@@ -355,7 +355,7 @@ is_legacy_config_link() {
 list_legacy_config_links_nul() {
   local from_repo="${1:-$repo_dir}"
   local seen=()
-  local pair rel old_src full bad_anc shallow_dir scan_root entry dir item dup
+  local pair rel full bad_anc shallow_dir scan_root entry dir item dup
 
   _emit_unique_legacy() {
     local candidate="$1"
@@ -374,7 +374,6 @@ list_legacy_config_links_nul() {
 
   for pair in "${LEGACY_CONFIG_PAIRS[@]}"; do
     rel="${pair%%=*}"
-    old_src="${pair#*=}"
     full="$target/$rel"
 
     if bad_anc="$(find_bad_ancestor "$target" "$rel")"; then
@@ -673,4 +672,30 @@ format_preflight_blocker() {
       printf 'Conflict: existing target path: %s\n' "$target/$rel"
       ;;
   esac
+}
+
+print_prospective_links() {
+  local pkg pkg_root src rel dest expected root name
+  for pkg in "${packages[@]}"; do
+    pkg_root="$repo_dir/home/$pkg"
+    [[ -d "$pkg_root" ]] || continue
+    while IFS= read -r -d '' src; do
+      rel="${src#"$pkg_root"/}"
+      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
+      dest="$target/$rel"
+      expected="$repo_dir/home/$pkg/$rel"
+      if ! link_points_to "$dest" "$expected" 1; then
+        printf 'LINK: %s => %s\n' "$rel" "$expected"
+      fi
+    done < <(find "$pkg_root" \( -type f -o -type l \) -print0)
+  done
+
+  for root in "${SKILL_ROOTS[@]}"; do
+    for name in "${selected_skills[@]+"${selected_skills[@]}"}"; do
+      expected="$repo_dir/skills/$name"
+      if ! is_owned_skill_link "$root" "$name"; then
+        printf 'LINK: %s/%s => %s\n' "$root" "$name" "$expected"
+      fi
+    done
+  done
 }

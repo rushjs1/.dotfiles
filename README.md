@@ -87,7 +87,7 @@ After initialization on `personal` and `omarchy`, `~/.dotfiles/dot/bin` is prepe
 
 ```bash
 	dot doctor                  # read-only check of profile links, skills, Git identity, tools, and PATH
-	dot update                  # git pull --ff-only, refresh packages, restow, and run dot doctor
+	dot update                  # fast-forward pull, refresh packages, restow, and run dot doctor
 	dot update --dry-run        # preview pull/package/link plan without mutating refs or files
 	dot update --skip-pull      # refresh packages and links from the current local checkout
 ```

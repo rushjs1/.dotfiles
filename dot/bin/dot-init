@@ -113,31 +113,6 @@ cleanup_tmp_downloads() {
 }
 trap cleanup_tmp_downloads EXIT
 
-print_prospective_links() {
-  local pkg pkg_root src rel dest expected root name
-  for pkg in "${packages[@]}"; do
-    pkg_root="$repo_dir/home/$pkg"
-    while IFS= read -r -d '' src; do
-      rel="${src#"$pkg_root"/}"
-      [[ "$(basename -- "$rel")" == ".DS_Store" ]] && continue
-      dest="$target/$rel"
-      expected="$repo_dir/home/$pkg/$rel"
-      if ! link_points_to "$dest" "$expected" 1; then
-        printf 'LINK: %s => %s\n' "$rel" "$expected"
-      fi
-    done < <(find "$pkg_root" \( -type f -o -type l \) -print0)
-  done
-
-  for root in "${SKILL_ROOTS[@]}"; do
-    for name in "${selected_skills[@]+"${selected_skills[@]}"}"; do
-      expected="$repo_dir/skills/$name"
-      if ! is_owned_skill_link "$root" "$name"; then
-        printf 'LINK: %s/%s => %s\n' "$root" "$name" "$expected"
-      fi
-    done
-  done
-}
-
 # 0. Pre-flight inventory BEFORE any package call or target mutation.
 legacy_links=()
 while IFS= read -r -d '' leg_rel; do
@@ -530,19 +505,46 @@ setup_local_git_identity() {
   local p_file="$target/.config/git/personal.inc"
   local w_file="$target/.config/git/work.inc"
 
+  _check_existing_fragment() {
+    local f="$1"
+    if [[ -L "$f" ]]; then
+      printf '[warn] Refusing to use symlinked identity fragment %s; configure Git identity manually\n' "$f"
+      return 2
+    fi
+    if [[ -e "$f" && ! -f "$f" ]]; then
+      printf '[warn] %s exists and is not a regular file; configure Git identity manually\n' "$f"
+      return 2
+    fi
+    if [[ -f "$f" ]]; then
+      if [[ ! -r "$f" ]]; then
+        printf '[warn] Existing identity fragment %s is not readable; configure Git identity manually\n' "$f"
+        return 2
+      fi
+      if command -v git >/dev/null 2>&1 && ! git config --file "$f" --list >/dev/null 2>&1; then
+        printf '[warn] Existing identity fragment %s has invalid Git syntax; fix it before configuring ~/.gitconfig\n' "$f"
+        return 2
+      fi
+      return 1
+    fi
+    return 0
+  }
+
+  local frag_rc=0
   if ((need_personal)); then
-    if [[ -L "$p_file" ]]; then
-      printf '[warn] Refusing to overwrite symlink %s; configure Git identity manually\n' "$p_file"
+    frag_rc=0
+    _check_existing_fragment "$p_file" || frag_rc=$?
+    if [[ $frag_rc -eq 2 ]]; then
       return 0
-    elif [[ ! -e "$p_file" ]]; then
+    elif [[ $frag_rc -eq 0 ]]; then
       write_personal=1
     fi
   fi
   if ((need_work)); then
-    if [[ -L "$w_file" ]]; then
-      printf '[warn] Refusing to overwrite symlink %s; configure Git identity manually\n' "$w_file"
+    frag_rc=0
+    _check_existing_fragment "$w_file" || frag_rc=$?
+    if [[ $frag_rc -eq 2 ]]; then
       return 0
-    elif [[ ! -e "$w_file" ]]; then
+    elif [[ $frag_rc -eq 0 ]]; then
       write_work=1
     fi
   fi
@@ -582,6 +584,15 @@ setup_local_git_identity() {
     fi
   fi
 
+  _git_quote_value() {
+    perl -e '
+      my $s = $ARGV[0];
+      $s =~ s/\\/\\\\/g;
+      $s =~ s/"/\\"/g;
+      print "\"$s\"";
+    ' "$1"
+  }
+
   _write_identity_inc() {
     local dest="$1" name="$2" email="$3"
     local tmp_f
@@ -591,7 +602,7 @@ setup_local_git_identity() {
       git config --file "$tmp_f" user.name "$name"
       git config --file "$tmp_f" user.email "$email"
     else
-      printf '[user]\n\tname = %s\n\temail = %s\n' "$name" "$email" > "$tmp_f"
+      printf '[user]\n\tname = %s\n\temail = %s\n' "$(_git_quote_value "$name")" "$(_git_quote_value "$email")" > "$tmp_f"
     fi
     mv -- "$tmp_f" "$dest"
   }
