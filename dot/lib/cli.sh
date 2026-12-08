@@ -2,7 +2,7 @@
 # Shared CLI helpers: physical paths, quoting, target flags, temp-dir ownership,
 # backup root check, checked inspector calls, fresh subcommand exec, and usage.
 
-resolve_dir_x() { (CDPATH= cd -- "$1" && pwd -P && printf x); }
+resolve_dir_x() { [[ -n "${1:-}" && -d "$1" ]] && (CDPATH= cd -- "$1" && pwd -P && printf x); }
 
 quote_shell_arg() {
   local s="$1" q="'" esc="'\\''"
@@ -41,21 +41,28 @@ check_backup_root_safe() {
 }
 
 make_backup_dir() {
-  local target="$1" prefix="$2" dir
+  local target="$1" prefix="$2" dir=""
   check_backup_root_safe "$target" || return 1
-  mkdir -p "$target/.dotfiles-backups"
-  dir="$(mktemp -d "$target/.dotfiles-backups/${prefix}-$(date +%Y%m%d-%H%M%S).XXXXXX")"
-  chmod 700 "$dir"
+  mkdir -p "$target/.dotfiles-backups" || return 1
+  dir="$(mktemp -d "$target/.dotfiles-backups/${prefix}-$(date +%Y%m%d-%H%M%S).XXXXXX")" || return 1
+  [[ -n "$dir" && -d "$dir" ]] || return 1
+  chmod 700 "$dir" || { rmdir -- "$dir" 2>/dev/null || true; return 1; }
   printf '%sx' "$dir"
 }
 
 # Process-owned temp directory so EXIT traps never reference local variables.
 _DOT_CMD_TMP=""
 _dot_cleanup_tmp() {
-  if [[ -n "${_DOT_CMD_TMP:-}" ]]; then rm -rf -- "$_DOT_CMD_TMP"; _DOT_CMD_TMP=""; fi
+  if [[ -n "${_DOT_CMD_TMP:-}" && "$_DOT_CMD_TMP" != "/" && -d "$_DOT_CMD_TMP" ]]; then
+    rm -rf -- "$_DOT_CMD_TMP"
+  fi
+  _DOT_CMD_TMP=""
 }
 dot_mktemp_dir() {
-  _DOT_CMD_TMP="$(mktemp -d "${TMPDIR:-/tmp}/dot-${1:-tmp}.XXXXXX")"
+  local d=""
+  d="$(mktemp -d "${TMPDIR:-/tmp}/dot-${1:-tmp}.XXXXXX")" || return 1
+  [[ -n "$d" && -d "$d" ]] || return 1
+  _DOT_CMD_TMP="$d"
   trap '_dot_cleanup_tmp' EXIT
 }
 
@@ -95,23 +102,27 @@ format_preflight_blocker() {
   esac
 }
 
+_dot_cmd_usage() {
+  case "$1" in
+    init)    printf '%s' 'dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]' ;;
+    update)  printf '%s' 'dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]' ;;
+    doctor)  printf '%s' 'dot doctor [personal|omarchy|client] [--target DIR]' ;;
+    stow|restow|unstow) printf '%s' 'dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
+    migrate) printf '%s' 'dot migrate [--apply] [--target DIR] [--from DIR]' ;;
+    export)  printf '%s' 'dot export DIR' ;;
+  esac
+}
+
 dot_usage() {
-  case "${1:-}" in
-    init)    printf '%s\n' 'Usage: dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]' ;;
-    update)  printf '%s\n' 'Usage: dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]' ;;
-    doctor)  printf '%s\n' 'Usage: dot doctor [personal|omarchy|client] [--target DIR]' ;;
-    stow|restow|unstow) printf '%s\n' 'Usage: dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
-    migrate) printf '%s\n' 'Usage: dot migrate [--apply] [--target DIR] [--from DIR]' ;;
-    export)  printf '%s\n' 'Usage: dot export DIR' ;;
+  local cmd="${1:-}"
+  case "$cmd" in
+    init|update|doctor|stow|restow|unstow|migrate|export)
+      printf 'Usage: %s\n' "$(_dot_cmd_usage "$cmd")" ;;
     *)
-      cat <<'EOF'
-Usage: dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]
-       dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]
-       dot doctor [personal|omarchy|client] [--target DIR]
-       dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]
-       dot migrate [--apply] [--target DIR] [--from DIR]
-       dot export DIR
-EOF
-      ;;
+      local c pfx="Usage: "
+      for c in init update doctor stow migrate export; do
+        printf '%s%s\n' "$pfx" "$(_dot_cmd_usage "$c")"
+        pfx="       "
+      done ;;
   esac
 }

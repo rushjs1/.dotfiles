@@ -24,14 +24,15 @@ cmd_init() {
   require_existing_dir "$TARGET_ARG" "Target" || return $?
 
   local repo_dir="$DOTFILES_DIR" target target_flag alt_target=0 profile
-  target="$(resolve_dir_x "$TARGET_ARG")"; target="${target%$'\nx'}"
+  target="$(resolve_dir_x "$TARGET_ARG")" || return 1
+  target="${target%$'\nx'}"
   target_flag="$(format_target_flag "$target")"
   if is_alternate_target "$target"; then alt_target=1; fi
 
   resolve_host_profile "$repo_dir" "$target" "$explicit_profile" || return $?
   profile="$RESOLVED_PROFILE"
 
-  dot_mktemp_dir init
+  dot_mktemp_dir init || return 1
   local cmd_tmp="$_DOT_CMD_TMP"
 
   # 0. Pre-flight inventory BEFORE any package call or target mutation.
@@ -93,7 +94,7 @@ cmd_init() {
   fi
 
   # 1. Platform packages.
-  run_platform_packages init "$profile" "$repo_dir" "$target" "$alt_target" "$skip_packages" "$dry_run" || return 1
+  run_platform_packages init "$profile" "$repo_dir" "$target" "$alt_target" "$skip_packages" "$dry_run" || return $?
 
   # 2. Verify GNU Stow before moving any backups.
   if ! command -v stow >/dev/null 2>&1; then
@@ -105,10 +106,13 @@ cmd_init() {
   fi
 
   # 3. Back up conflicting regular files and foreign symlinks safely.
-  local backup_dir="" moved=0 rel status_item
+  local backup_dir="" moved=0 rel status_item dst
   if ((dry_run == 0)) && [[ ${#backup_rels[@]} -gt 0 ]]; then
     backup_dir="$(make_backup_dir "$target" init-conflicts)" || return 1
     backup_dir="${backup_dir%x}"
+    if [[ -z "$backup_dir" || ! -d "$backup_dir" ]]; then
+      print_err "Failed to create backup directory in $target"; return 1
+    fi
     print_step "Backing up ${#backup_rels[@]} conflicting path(s) to $backup_dir"
 
     for rel in "${backup_rels[@]}"; do
@@ -119,12 +123,12 @@ cmd_init() {
         owned_link)   print_err "Backup aborted: $rel is an owned Stow link (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
         real_dir)     print_err "Backup aborted: $rel is a real directory (completed $moved backup(s) remain in $backup_dir)"; return 1 ;;
       esac
-      mkdir -p "$(dirname -- "$backup_dir/$rel")"
-      if ! mv -- "$target/$rel" "$backup_dir/$rel"; then
+      dst="$backup_dir/$rel"
+      if ! mkdir -p -- "${dst%/*}" || ! mv -- "$target/$rel" "$dst"; then
         print_err "Backup failed while moving $rel ($moved completed backup(s) remain in $backup_dir)"; return 1
       fi
       moved=$((moved + 1))
-      printf '  BACKED UP: %s -> %s\n' "$rel" "$backup_dir/$rel"
+      printf '  BACKED UP: %s -> %s\n' "$rel" "$dst"
     done
   fi
 
@@ -161,7 +165,7 @@ cmd_init() {
           print_err "curl is required to install NVM. Settings are linked; install curl and rerun."; return 1
         fi
         print_step "Installing NVM $nvm_ver"
-        ( export PROFILE=/dev/null; run_remote_installer "NVM" "https://raw.githubusercontent.com/nvm-sh/nvm/$nvm_ver/install.sh" bash ) || return 1
+        ( export PROFILE=/dev/null; run_remote_installer "NVM" "https://raw.githubusercontent.com/nvm-sh/nvm/$nvm_ver/install.sh" bash ) || return $?
       fi
       # shellcheck disable=SC1091
       source "$NVM_DIR/nvm.sh"

@@ -6,6 +6,7 @@ _export_git_common_dir_x() {
   local raw
   raw="$(git -C "$1" rev-parse --git-common-dir && printf x)" || return 1
   raw="${raw%$'\nx'}"
+  [[ -n "$raw" ]] || return 1
   (CDPATH= cd -- "$1" && CDPATH= cd -- "$raw" && pwd -P && printf x)
 }
 
@@ -15,12 +16,14 @@ cmd_export() {
   require_existing_dir "$1" "Export target" || return $?
 
   local repo_dir="$DOTFILES_DIR" out_dir top_raw top_dir=""
-  out_dir="$(resolve_dir_x "$1")"; out_dir="${out_dir%$'\nx'}"
+  out_dir="$(resolve_dir_x "$1")" || return 1
+  out_dir="${out_dir%$'\nx'}"
 
   top_raw="$(git -C "$out_dir" rev-parse --show-toplevel 2>/dev/null && printf x || true)"
   top_raw="${top_raw%$'\nx'}"
   if [[ -n "$top_raw" ]]; then
-    top_dir="$(resolve_dir_x "$top_raw")"; top_dir="${top_dir%$'\nx'}"
+    top_dir="$(resolve_dir_x "$top_raw")" || return 1
+    top_dir="${top_dir%$'\nx'}"
   fi
   if [[ -z "$top_dir" || "$top_dir" != "$out_dir" ]]; then
     print_err "Export target must be the root of a Git checkout: $out_dir"; return 2
@@ -28,7 +31,8 @@ cmd_export() {
 
   # Never touch this repository, any of its worktrees, or an ancestor/descendant folder.
   local out_git repo_git out_prefix="${out_dir%/}/" same_repo=0 p
-  out_git="$(_export_git_common_dir_x "$out_dir")"; out_git="${out_git%$'\nx'}"
+  out_git="$(_export_git_common_dir_x "$out_dir")" || return 1
+  out_git="${out_git%$'\nx'}"
   repo_git="$(_export_git_common_dir_x "$repo_dir" 2>/dev/null || true)"; repo_git="${repo_git%$'\nx'}"
   for p in "$repo_dir" "$repo_git"; do
     [[ -n "$p" ]] || continue
@@ -53,7 +57,7 @@ cmd_export() {
     print_err "Export target has assume-unchanged or skip-worktree entries; clean them first: $out_dir"; return 1
   fi
 
-  dot_mktemp_dir export
+  dot_mktemp_dir export || return 1
   local build="$_DOT_CMD_TMP" skill name
   mkdir "$build/linked" "$build/repo"
 
@@ -65,7 +69,7 @@ cmd_export() {
   # Link Claude Code skills to .agents/skills instead of keeping a second copy.
   shopt -s nullglob
   for skill in "$build/repo/home/.claude/skills"/*; do
-    name="$(basename -- "$skill")"
+    name="${skill##*/}"
     rm -rf -- "$skill"
     ln -s "../../.agents/skills/$name" "$skill"
   done

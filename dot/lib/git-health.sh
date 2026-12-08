@@ -3,16 +3,20 @@
 # Isolates Git with env -i and canonicalized GIT_CEILING_DIRECTORIES.
 
 make_isolated_git_root() {
-  local base="${TMPDIR:-/tmp}" root
+  local base="${TMPDIR:-/tmp}" root="" phys=""
   if [[ "$base" == *:* ]]; then base="/tmp"; fi
-  root="$(mktemp -d "$base/dot-doctor-git.XXXXXX")"
-  root="$(resolve_dir_x "$root")"; root="${root%$'\nx'}"
+  root="$(mktemp -d "$base/dot-doctor-git.XXXXXX")" || return 1
+  [[ -n "$root" && -d "$root" ]] || return 1
+  phys="$(resolve_dir_x "$root")" || { rmdir -- "$root" 2>/dev/null || true; return 1; }
+  root="${phys%$'\nx'}"
   if [[ "$root" == *:* ]]; then
     rmdir -- "$root" 2>/dev/null || true
-    root="$(mktemp -d /tmp/dot-doctor-git.XXXXXX)"
-    root="$(resolve_dir_x "$root")"; root="${root%$'\nx'}"
+    root="$(mktemp -d /tmp/dot-doctor-git.XXXXXX)" || return 1
+    [[ -n "$root" && -d "$root" ]] || return 1
+    phys="$(resolve_dir_x "$root")" || { rmdir -- "$root" 2>/dev/null || true; return 1; }
+    root="${phys%$'\nx'}"
   fi
-  mkdir -p "$root/work"
+  mkdir -p "$root/work" || { rm -rf -- "$root" 2>/dev/null || true; return 1; }
   printf '%sx' "$root"
 }
 
@@ -30,9 +34,12 @@ check_target_git_health() {
   else doc_fail "Shared Git defaults link missing or invalid at $git_inc"; fi
 
   if [[ -L "$gc" ]]; then
+    local is_repo is_leg
     gc_dest="$(readlink "$gc")"
-    if dot_inspect - repo-link "$gc" "$repo_dir"; then
-      if dot_inspect - is-legacy-config "$repo_dir" "$target" ".gitconfig"; then
+    is_repo="$(dot_inspect - repo-link "$gc" "$repo_dir")" || return 1
+    if [[ "$is_repo" == "1" ]]; then
+      is_leg="$(dot_inspect - is-legacy-config "$repo_dir" "$target" ".gitconfig")" || return 1
+      if [[ "$is_leg" == "1" ]]; then
         doc_fail "~/.gitconfig is a legacy symlink into this repository ($gc_dest). Run dot/bin/dot migrate --apply$target_flag so git config --global stays local."
       else
         doc_fail "~/.gitconfig is a symlink into this repository ($gc_dest). Replace it with a regular local copy (see examples/git/README.md) so git config --global never edits tracked files."
@@ -61,9 +68,10 @@ check_target_git_health() {
   fi
   if [[ -f "$gc" && ! -L "$gc" ]]; then doc_ok "Local ~/.gitconfig is a valid regular file"; fi
 
-  if perl -MCwd=abs_path -e '
+  local inc_rc=0
+  perl -MCwd=abs_path -e '
     my ($exp, $inc, $file) = @ARGV;
-    open my $fh, "<", $file or exit 1; local $/; my @f = split /\0/, <$fh>;
+    open my $fh, "<", $file or exit 2; local $/; my @f = split /\0/, <$fh>;
     my $ea = abs_path($exp);
     for (my $i = 0; $i + 1 < @f; $i += 2) {
       next unless $f[$i] =~ /^file:(.*)$/s;
@@ -71,10 +79,13 @@ check_target_git_health() {
       exit 0 if $p eq $inc || $p eq $exp || (defined $pa && defined $ea && $pa eq $ea);
     }
     exit 1;
-  ' -- "$repo_dir/home/common/.config/dotfiles/git.inc" "$git_inc" "$list_f"; then
+  ' -- "$repo_dir/home/common/.config/dotfiles/git.inc" "$git_inc" "$list_f" || inc_rc=$?
+  if [[ $inc_rc -eq 0 ]]; then
     doc_ok "Shared Git fragment (~/.config/dotfiles/git.inc) actively included by Git"
-  elif [[ -e "$gc" ]]; then
-    doc_warn "Local ~/.gitconfig does not include ~/.config/dotfiles/git.inc (see examples/git/README.md)"
+  elif [[ $inc_rc -eq 1 ]]; then
+    if [[ -e "$gc" ]]; then doc_warn "Local ~/.gitconfig does not include ~/.config/dotfiles/git.inc (see examples/git/README.md)"; fi
+  else
+    print_err "Failed to inspect Git include list under $target"; return 1
   fi
 
   local gname="" gemail="" gorig="" has_name=0 has_email=0 has_inc_if=""

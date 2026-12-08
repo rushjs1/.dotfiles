@@ -112,12 +112,16 @@ sub symlink_points_into_repo {
 }
 
 sub walk_symlinks {
-  my ($base, $rel_dir, $max_depth, $cb) = @_;
+  my ($base, $rel_dir, $max_depth, $cb, $strict) = @_;
   my @stack = ([$rel_dir, 0]);
   while (@stack) {
     my ($cur, $depth) = @{ pop @stack };
     my $abs = $cur eq '' ? $base : "$base/$cur";
-    opendir(my $dh, $abs) or next;
+    my $dh;
+    if (!opendir($dh, $abs)) {
+      die "Cannot read directory $abs: $!\n" if $strict || $depth == 0;
+      next;
+    }
     my @entries = sort grep { $_ ne '.' && $_ ne '..' } readdir($dh);
     closedir($dh);
     for my $name (@entries) {
@@ -144,10 +148,10 @@ sub is_legacy_config_link {
 sub scan_work_env {
   my ($target, $from, $emit) = @_;
   my $chk = sub { $emit->($_[0]) if link_points_to($_[1], "$from/work-env/home/$_[0]", 0) };
-  walk_symlinks($target, '', 1, $chk);
-  walk_symlinks($target, '.config', 1, $chk) if is_real_dir_path($target, '.config');
+  walk_symlinks($target, '', 1, $chk, 1);
+  walk_symlinks($target, '.config', 1, $chk, 1) if is_real_dir_path($target, '.config');
   for my $dir (@CLIENT_LEGACY_DIRS) {
-    walk_symlinks($target, $dir, undef, $chk) if is_real_dir_path($target, $dir);
+    walk_symlinks($target, $dir, undef, $chk, 1) if is_real_dir_path($target, $dir);
   }
 }
 
@@ -195,7 +199,7 @@ sub scan_migrate {
     next unless is_real_dir_path($target, $root);
     walk_symlinks($target, $root, 1, sub {
       $emit->($_[0]) if link_points_to($_[1], "$from/skills/" . basename($_[0]), 0);
-    });
+    }, 1);
   }
   scan_work_env($target, $from, $emit);
   return (\@matches, \@conflicts);
@@ -226,8 +230,9 @@ sub walk_files {
 
 sub managed_symlinks {
   my ($repo, $target) = @_;
-  my (%seen_root, @roots, @links);
-  if (opendir(my $dh, "$repo/home")) {
+  my (%seen_root, %seen_link, @roots, @links);
+  if (-d "$repo/home") {
+    opendir(my $dh, "$repo/home") or die "Cannot read $repo/home: $!\n";
     for my $pkg (sort grep { $_ ne '.' && $_ ne '..' && -d "$repo/home/$_" } readdir($dh)) {
       for my $rel (walk_files("$repo/home/$pkg")) {
         next if index($rel, '/') < 0 || index($rel, '.config/') == 0;
@@ -239,13 +244,13 @@ sub managed_symlinks {
     }
     closedir($dh);
   }
-  my $add = sub { push @links, $_[0] };
-  walk_symlinks($target, '', 1, $add);
-  walk_symlinks($target, '.config', undef, $add) if is_real_dir_path($target, '.config');
+  my $add = sub { push @links, $_[0] unless $seen_link{$_[0]}++ };
+  walk_symlinks($target, '', 1, $add, 1);
+  walk_symlinks($target, '.config', undef, $add, 0) if is_real_dir_path($target, '.config');
   for my $root (@roots) {
     my $parent = dirname($root);
-    if (($parent eq '.' || is_real_dir_path($target, $parent)) && -l "$target/$root") { push @links, $root; }
-    elsif (is_real_dir_path($target, $root)) { walk_symlinks($target, $root, undef, $add); }
+    if (($parent eq '.' || is_real_dir_path($target, $parent)) && -l "$target/$root") { $add->($root); }
+    elsif (is_real_dir_path($target, $root)) { walk_symlinks($target, $root, undef, $add, 1); }
   }
   return @links;
 }
@@ -260,8 +265,9 @@ sub owner_pkg {
 sub selected_skills {
   my ($repo, $profile) = @_;
   return @CLIENT_SKILLS if $profile eq 'client';
-  opendir(my $dh, "$repo/skills") or return ();
-  my @sk = grep { $_ ne '.' && $_ ne '..' && -f "$repo/skills/$_/SKILL.md" } sort readdir($dh);
+  return () unless -d "$repo/skills";
+  opendir(my $dh, "$repo/skills") or die "Cannot read $repo/skills: $!\n";
+  my @sk = grep { $_ !~ /^\./ && -f "$repo/skills/$_/SKILL.md" } sort readdir($dh);
   closedir($dh);
   return @sk;
 }
@@ -348,7 +354,7 @@ sub owned_skills {
       my $name = basename($rel);
       return unless link_points_to($full, "$repo/skills/$name", 0);
       push @out, $rel if ($only_stale ? !-e $full : ($sel{$name} || !-e $full));
-    });
+    }, 1);
   }
   return @out;
 }
@@ -358,9 +364,9 @@ sub owned_skills {
 my $cmd = shift @ARGV // die "Missing inspect command\n";
 
 if ($cmd eq 'normalize')           { print normalize_abs_path($ARGV[0]); }
-elsif ($cmd eq 'repo-link')        { exit(symlink_points_into_repo($ARGV[0], $ARGV[1]) ? 0 : 1); }
-elsif ($cmd eq 'same-path')        { my ($a, $b) = (abs_path($ARGV[0]), abs_path($ARGV[1])); exit(defined($a) && defined($b) && $a eq $b ? 0 : 1); }
-elsif ($cmd eq 'is-legacy-config') { exit(is_legacy_config_link($ARGV[1], $ARGV[2], $ARGV[0]) ? 0 : 1); }
+elsif ($cmd eq 'repo-link')        { print(symlink_points_into_repo($ARGV[0], $ARGV[1]) ? "1\n" : "0\n"); }
+elsif ($cmd eq 'same-path')        { my ($a, $b) = (abs_path($ARGV[0]), abs_path($ARGV[1])); print(defined($a) && defined($b) && $a eq $b ? "1\n" : "0\n"); }
+elsif ($cmd eq 'is-legacy-config') { print(is_legacy_config_link($ARGV[1], $ARGV[2], $ARGV[0]) ? "1\n" : "0\n"); }
 elsif ($cmd eq 'profile') {
   my %has;
   for my $rel (managed_symlinks($ARGV[0], $ARGV[1])) {
@@ -371,16 +377,31 @@ elsif ($cmd eq 'profile') {
       : $has{omarchy} ? 'omarchy' : $has{client} ? 'client' : $has{full} ? 'full' : 'none', "\n");
 } elsif ($cmd eq 'legacy-config') {
   print "$_\0" for list_legacy_config_links($ARGV[1], ($ARGV[2] // '') ne '' ? $ARGV[2] : $ARGV[0]);
-} elsif ($cmd eq 'owned-links') {
-  my ($repo, $target, $profile, $only_stale) = @ARGV;
+} elsif ($cmd eq 'remove-owned') {
+  my ($repo, $target, $profile, $kind, $only_stale, $dry_run) = @ARGV;
   my %pkg_set = map { $_ => 1 } @{ $PROFILE_PKGS{$profile} or die "Unknown profile: $profile\n" };
-  for my $rel (managed_symlinks($repo, $target)) {
-    my $p = owner_pkg($repo, $target, $rel);
-    next unless defined $p && $pkg_set{$p};
-    print "$rel\0" if !$only_stale || !-e "$target/$rel" || -d "$target/$rel";
+  my $verb = $only_stale ? 'PRUNE' : 'UNLINK';
+  if ($kind eq 'cfg') {
+    my @cands = managed_symlinks($repo, $target);
+    for my $rel (@cands) {
+      my $ok = $only_stale ? is_stale($repo, $target, $rel, \%pkg_set)
+             : do { my $p = owner_pkg($repo, $target, $rel); defined $p && $pkg_set{$p} };
+      next unless $ok;
+      if ($dry_run) { print "$verb: $rel\n"; }
+      else { unlink("$target/$rel") or die "Failed to remove $target/$rel: $!\n"; }
+    }
+  } elsif ($kind eq 'skills') {
+    my %sel = map { $_ => 1 } selected_skills($repo, $profile);
+    my @cands = owned_skills($repo, $target, $profile, $only_stale);
+    for my $rel (@cands) {
+      my ($full, $name) = ("$target/$rel", basename($rel));
+      next unless link_points_to($full, "$repo/skills/$name", 0) && ($only_stale ? !-e $full : ($sel{$name} || !-e $full));
+      if ($dry_run) { print "$verb: $rel\n"; }
+      else { unlink($full) or die "Failed to remove $full: $!\n"; }
+    }
+  } else {
+    die "Unknown remove-owned kind: $kind\n";
   }
-} elsif ($cmd eq 'owned-skills') {
-  print "$_\0" for owned_skills(@ARGV);
 } elsif ($cmd eq 'missing-skills') {
   my ($repo, $target, $profile) = @ARGV;
   for my $root (@SKILL_ROOTS) {

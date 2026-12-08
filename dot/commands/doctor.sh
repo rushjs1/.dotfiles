@@ -35,11 +35,16 @@ cmd_doctor() {
   if [[ -n "$explicit_profile" ]]; then set_profile_packages "$explicit_profile" || return $?; fi
   require_existing_dir "$TARGET_ARG" "Target" || return $?
 
-  local repo_dir="$DOTFILES_DIR" target target_flag iso_root
-  target="$(resolve_dir_x "$TARGET_ARG")"; target="${target%$'\nx'}"
+  local repo_dir="$DOTFILES_DIR" target target_flag iso_root=""
+  target="$(resolve_dir_x "$TARGET_ARG")" || return 1
+  target="${target%$'\nx'}"
   target_flag="$(format_target_flag "$target")"
 
-  iso_root="$(make_isolated_git_root)"; iso_root="${iso_root%x}"
+  iso_root="$(make_isolated_git_root)" || return 1
+  iso_root="${iso_root%x}"
+  if [[ -z "$iso_root" || ! -d "$iso_root" ]]; then
+    print_err "Failed to create temporary directory for dot doctor."; return 1
+  fi
   _DOT_CMD_TMP="$iso_root"; trap '_dot_cleanup_tmp' EXIT
   doc_ok_count=0; doc_warn_count=0; doc_fail_count=0
 
@@ -105,7 +110,7 @@ cmd_doctor() {
   done < "$iso_root/inv"
 
   # 3. Target-scoped Git configuration and identity.
-  check_target_git_health "$repo_dir" "$target" "$target_flag" "$iso_root" "$git_inc_ok"
+  check_target_git_health "$repo_dir" "$target" "$target_flag" "$iso_root" "$git_inc_ok" || return $?
 
   # 4. Required/recommended tools and Graphviz PATH check.
   local t found_dot
@@ -128,10 +133,14 @@ cmd_doctor() {
   esac
 
   if [[ "$profile" == "personal" || "$profile" == "omarchy" ]]; then
+    local same_dot
     found_dot="$(command -v dot 2>/dev/null || true)"
     if [[ -z "$found_dot" ]]; then doc_warn "'dot' is not on PATH (add ~/.dotfiles/dot/bin to PATH or start a new zsh shell)"
-    elif dot_inspect - same-path "$found_dot" "$repo_dir/dot/bin/dot"; then doc_ok "'dot' on PATH resolves to this checkout ($found_dot)"
-    else doc_warn "'dot' on PATH resolves to $found_dot instead of $repo_dir/dot/bin/dot (Graphviz also provides 'dot'; put ~/.dotfiles/dot/bin earlier on PATH)"; fi
+    else
+      same_dot="$(dot_inspect - same-path "$found_dot" "$repo_dir/dot/bin/dot")" || return 1
+      if [[ "$same_dot" == "1" ]]; then doc_ok "'dot' on PATH resolves to this checkout ($found_dot)"
+      else doc_warn "'dot' on PATH resolves to $found_dot instead of $repo_dir/dot/bin/dot (Graphviz also provides 'dot'; put ~/.dotfiles/dot/bin earlier on PATH)"; fi
+    fi
     if [[ ! -d "$target/plugins/diffstream.nvim" || ! -d "$target/plugins/peek-css.nvim" ]]; then
       doc_info "Full Neovim profile: local ~/plugins clones absent; first launch requires GitHub access to private rushjs1/diffstream.nvim and rushjs1/peek-css.nvim"
     fi

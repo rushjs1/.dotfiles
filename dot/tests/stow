@@ -1821,3 +1821,148 @@ printf 'Passed dot update checks\n'
   fi
 )
 printf 'Passed terminal output color checks\n'
+
+# 18. Phase 4 adversarial regression guards (temp-dir, backup, skill-link, top-level f2d, omarchy rc, inspector errors, newline parent, unreadable subtree, hidden skill).
+# 18a. Doctor must fail cleanly and NEVER remove $PWD when TMPDIR does not exist.
+doc_cwd="$scratch/doc-cwd-guard"
+doc_t="$scratch/doc-tmpfail-target"
+mkdir -p "$doc_cwd" "$doc_t"
+printf 'keep-cwd\n' > "$doc_cwd/keep.txt"
+if ( cd "$doc_cwd" && TMPDIR="$scratch/nonexistent-tmpdir" "$dot" doctor personal --target "$doc_t" >/dev/null 2>&1 ); then
+  printf 'Expected dot doctor to fail with nonexistent TMPDIR.\n' >&2; exit 1
+fi
+[[ -f "$doc_cwd/keep.txt" && "$(cat "$doc_cwd/keep.txt")" == "keep-cwd" ]]
+
+# 18b. Failing mktemp must abort dot init --backup-conflicts and dot migrate --apply before moving files.
+fail_mktemp_bin="$scratch/fail-mktemp-bin"
+mkdir -p "$fail_mktemp_bin"
+cat > "$fail_mktemp_bin/mktemp" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *init-conflicts*|*stow-migration*) exit 1 ;;
+esac
+exec /usr/bin/mktemp "$@"
+EOF
+chmod +x "$fail_mktemp_bin/mktemp"
+
+bk_fail_home="$scratch/bk-fail-home"
+mkdir -p "$bk_fail_home"
+printf 'preserve-me\n' > "$bk_fail_home/.zshrc"
+if HOME="$bk_fail_home" PATH="$fail_mktemp_bin:$PATH" "$dot" init omarchy --backup-conflicts --skip-packages --skip-git --target "$bk_fail_home" >/dev/null 2>&1; then
+  printf 'Expected dot init --backup-conflicts to fail when backup mktemp fails.\n' >&2; exit 1
+fi
+[[ -f "$bk_fail_home/.zshrc" && "$(cat "$bk_fail_home/.zshrc")" == "preserve-me" ]]
+
+mig_bk_home="$scratch/mig-bk-fail-home"
+mkdir -p "$mig_bk_home"
+ln -s "$repo_dir/.zshrc" "$mig_bk_home/.zshrc"
+if PATH="$fail_mktemp_bin:$PATH" "$dot" migrate --apply --target "$mig_bk_home" >/dev/null 2>&1; then
+  printf 'Expected dot migrate --apply to fail when backup mktemp fails.\n' >&2; exit 1
+fi
+[[ -L "$mig_bk_home/.zshrc" ]]
+
+# 18c. Failing the first skill link must fail dot stow with the exact exit code (even if later skills succeed).
+fail_ln_bin="$scratch/fail-ln-bin"
+mkdir -p "$fail_ln_bin"
+cat > "$fail_ln_bin/ln" <<'EOF'
+#!/bin/sh
+for a in "$@"; do
+  case "$a" in */handoffs) exit 7 ;; esac
+done
+exec /usr/bin/ln "$@"
+EOF
+chmod +x "$fail_ln_bin/ln"
+sk_fail_t="$scratch/sk-fail-target"
+mkdir -p "$sk_fail_t"
+set +e
+PATH="$fail_ln_bin:$PATH" "$dot" stow client --target "$sk_fail_t" >/dev/null 2>&1
+sk_fail_rc=$?
+set -e
+[[ "$sk_fail_rc" -eq 7 ]]
+
+# 18d. Top-level file-to-directory replacement works in restow (deduplicated managed_symlinks).
+top_f2d_repo="$scratch/top-f2d-repo"
+top_f2d_t="$scratch/top-f2d-target"
+copy_dot_runtime "$repo_dir" "$top_f2d_repo"
+mkdir -p "$top_f2d_repo/home/common" "$top_f2d_repo/home/full" "$top_f2d_repo/skills" "$top_f2d_t"
+printf 'file-v1\n' > "$top_f2d_repo/home/common/appname"
+"$top_f2d_repo/dot/bin/dot" stow personal --target "$top_f2d_t"
+assert_linked_to "$top_f2d_t/appname" "$top_f2d_repo/home/common/appname"
+rm -f "$top_f2d_repo/home/common/appname"
+mkdir -p "$top_f2d_repo/home/common/appname"
+printf 'dir-v2\n' > "$top_f2d_repo/home/common/appname/config"
+"$top_f2d_repo/dot/bin/dot" restow personal --target "$top_f2d_t"
+[[ -d "$top_f2d_t/appname" && ! -L "$top_f2d_t/appname" ]]
+assert_linked_to "$top_f2d_t/appname/config" "$top_f2d_repo/home/common/appname/config"
+
+# 18e. Omarchy package failure propagates exit 7 in both init and update.
+om_fail_bin="$scratch/om-fail-bin"
+mkdir -p "$om_fail_bin"
+printf '#!/bin/sh\nexit 7\n' > "$om_fail_bin/omarchy"
+chmod +x "$om_fail_bin/omarchy"
+om_fail_home="$scratch/om-fail-home"
+mkdir -p "$om_fail_home"
+if [[ -r /etc/os-release ]] && ( ID=""; source /etc/os-release && [[ "${ID:-}" == "omarchy" ]] ); then
+  set +e
+  HOME="$om_fail_home" PATH="$om_fail_bin:$PATH" "$dot" init omarchy --skip-git >/dev/null 2>&1
+  om_init_rc=$?
+  set -e
+  [[ "$om_init_rc" -eq 7 && ! -L "$om_fail_home/.zshrc" ]]
+  set +e
+  HOME="$om_fail_home" PATH="$om_fail_bin:$PATH" "$dot" update omarchy --skip-pull >/dev/null 2>&1
+  om_up_rc=$?
+  set -e
+  [[ "$om_up_rc" -eq 7 ]]
+fi
+
+# 18f. Failing inspect calls never degrade to clean/warning results; migrate handles newline parent and unreadable subtrees.
+fail_perl_bin="$scratch/fail-perl-bin"
+mkdir -p "$fail_perl_bin"
+cat > "$fail_perl_bin/perl" <<'EOF'
+#!/bin/sh
+for a in "$@"; do
+  case "$a" in normalize|repo-link) exit 2 ;; esac
+done
+exec /usr/bin/perl "$@"
+EOF
+chmod +x "$fail_perl_bin/perl"
+if PATH="$fail_perl_bin:$PATH" "$dot" migrate --target "$doc_t" --from /nonexistent/old/repo >/dev/null 2>&1; then
+  printf 'Expected failing normalize inspect call to fail dot migrate.\n' >&2; exit 1
+fi
+doc_repo_gc="$scratch/doc-repo-gc"
+mkdir -p "$doc_repo_gc"
+ln -s "$repo_dir/home/common/.config/dotfiles/git.inc" "$doc_repo_gc/.gitconfig"
+if PATH="$fail_perl_bin:$PATH" "$dot" doctor personal --target "$doc_repo_gc" >/dev/null 2>&1; then
+  printf 'Expected failing repo-link inspect call to fail dot doctor.\n' >&2; exit 1
+fi
+
+mig_nl_t="$scratch/mig-nl-parent"
+nl_parent=$'ends\n'
+mkdir -p "$mig_nl_t/.config/nvim/$nl_parent"
+ln -s "$repo_dir/work-env/home/.config/nvim/$nl_parent/init.lua" "$mig_nl_t/.config/nvim/$nl_parent/init.lua"
+"$dot" migrate --apply --target "$mig_nl_t" >/dev/null
+[[ ! -L "$mig_nl_t/.config/nvim/$nl_parent/init.lua" ]]
+nl_bk="$(find "$mig_nl_t/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ -L "$nl_bk/.config/nvim/$nl_parent/init.lua" ]]
+
+mig_unr_t="$scratch/mig-unreadable"
+mkdir -p "$mig_unr_t/.config/nvim/locked"
+chmod 000 "$mig_unr_t/.config/nvim/locked"
+if "$dot" migrate --target "$mig_unr_t" >/dev/null 2>&1; then
+  chmod 700 "$mig_unr_t/.config/nvim/locked"
+  printf 'Expected unreadable migration subtree to fail dot migrate.\n' >&2; exit 1
+fi
+chmod 700 "$mig_unr_t/.config/nvim/locked"
+
+# 18g. Hidden dot-directories under skills/ are skipped on personal installs (Phase 3 parity).
+hid_sk_repo="$scratch/hid-sk-repo"
+hid_sk_t="$scratch/hid-sk-target"
+copy_dot_runtime "$repo_dir" "$hid_sk_repo"
+mkdir -p "$hid_sk_repo/home/common" "$hid_sk_repo/home/full" "$hid_sk_repo/skills/visible" "$hid_sk_repo/skills/.disabled" "$hid_sk_t"
+printf 'ok\n' > "$hid_sk_repo/home/common/.ideavimrc"
+printf '# visible\n' > "$hid_sk_repo/skills/visible/SKILL.md"
+printf '# disabled\n' > "$hid_sk_repo/skills/.disabled/SKILL.md"
+"$hid_sk_repo/dot/bin/dot" stow personal --target "$hid_sk_t"
+assert_linked_to "$hid_sk_t/.agents/skills/visible" "$hid_sk_repo/skills/visible"
+[[ ! -L "$hid_sk_t/.agents/skills/.disabled" && ! -e "$hid_sk_t/.agents/skills/.disabled" ]]
+printf 'Passed Phase 4 adversarial regression checks\n'

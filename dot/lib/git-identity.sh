@@ -21,18 +21,19 @@ _git_check_fragment() {
 }
 
 _git_write_fragment() {
-  local target="$1" dest="$2" name="$3" email="$4" tmp_f qn qe
-  tmp_f="$(mktemp "$target/.config/git/.dot-id.XXXXXX")"
-  chmod 600 "$tmp_f"
+  local target="$1" dest="$2" name="$3" email="$4" tmp_f="" qn qe
+  tmp_f="$(mktemp "$target/.config/git/.dot-id.XXXXXX")" || return 1
+  [[ -n "$tmp_f" ]] || return 1
+  chmod 600 "$tmp_f" || { rm -f -- "$tmp_f"; return 1; }
   if command -v git >/dev/null 2>&1; then
-    git config --file "$tmp_f" user.name "$name"
-    git config --file "$tmp_f" user.email "$email"
+    git config --file "$tmp_f" user.name "$name" || { rm -f -- "$tmp_f"; return 1; }
+    git config --file "$tmp_f" user.email "$email" || { rm -f -- "$tmp_f"; return 1; }
   else
-    qn="$(perl -e 'my $s=$ARGV[0]; $s=~s/\\/\\\\/g; $s=~s/"/\\"/g; print "\"$s\""' -- "$name")"
-    qe="$(perl -e 'my $s=$ARGV[0]; $s=~s/\\/\\\\/g; $s=~s/"/\\"/g; print "\"$s\""' -- "$email")"
-    printf '[user]\n\tname = %s\n\temail = %s\n' "$qn" "$qe" > "$tmp_f"
+    qn="$(perl -e 'my $s=$ARGV[0]; $s=~s/\\/\\\\/g; $s=~s/"/\\"/g; print "\"$s\""' -- "$name")" || { rm -f -- "$tmp_f"; return 1; }
+    qe="$(perl -e 'my $s=$ARGV[0]; $s=~s/\\/\\\\/g; $s=~s/"/\\"/g; print "\"$s\""' -- "$email")" || { rm -f -- "$tmp_f"; return 1; }
+    printf '[user]\n\tname = %s\n\temail = %s\n' "$qn" "$qe" > "$tmp_f" || { rm -f -- "$tmp_f"; return 1; }
   fi
-  mv -- "$tmp_f" "$dest"
+  mv -- "$tmp_f" "$dest" || { rm -f -- "$tmp_f"; return 1; }
 }
 
 setup_local_git_identity() {
@@ -79,9 +80,9 @@ setup_local_git_identity() {
   for ((i = 0; i < ${#labels[@]}; i++)); do
     if ((to_write[i])); then _git_write_fragment "$target" "${files[$i]}" "${names[$i]}" "${emails[$i]}"; fi
   done
-  local tmp_gc
-  tmp_gc="$(mktemp "$target/.gitconfig.dot-init.XXXXXX")"
-  cp "$repo_dir/examples/git/gitconfig.$mode" "$tmp_gc"
-  mv -- "$tmp_gc" "$gc"
+  local tmp_gc=""
+  tmp_gc="$(mktemp "$target/.gitconfig.dot-init.XXXXXX")" || return 1
+  cp "$repo_dir/examples/git/gitconfig.$mode" "$tmp_gc" || { rm -f -- "$tmp_gc"; return 1; }
+  mv -- "$tmp_gc" "$gc" || { rm -f -- "$tmp_gc"; return 1; }
   print_ok "Configured local ~/.gitconfig ($mode)"
 }

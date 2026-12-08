@@ -4,7 +4,7 @@
 
 detect_host_os() {
   local os_name
-  os_name="$(uname -s)"
+  os_name="$(uname -s)" || return 1
   case "$os_name" in
     Darwin) HOST_OS="Darwin"; return 0 ;;
     Linux)

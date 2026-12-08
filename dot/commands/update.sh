@@ -56,14 +56,15 @@ cmd_update() {
   require_existing_dir "$TARGET_ARG" "Target" || return $?
 
   local repo_dir="$DOTFILES_DIR" target target_flag alt_target=0 profile
-  target="$(resolve_dir_x "$TARGET_ARG")"; target="${target%$'\nx'}"
+  target="$(resolve_dir_x "$TARGET_ARG")" || return 1
+  target="${target%$'\nx'}"
   target_flag="$(format_target_flag "$target")"
   if is_alternate_target "$target"; then alt_target=1; fi
 
   resolve_host_profile "$repo_dir" "$target" "$explicit_profile" || return $?
   profile="$RESOLVED_PROFILE"
 
-  dot_mktemp_dir update
+  dot_mktemp_dir update || return 1
   local cmd_tmp="$_DOT_CMD_TMP"
 
   # 1. Fast-forward pull with strict dirty, deleted-branch, and ignored-collision guards.
@@ -79,7 +80,8 @@ cmd_update() {
     if ! top_raw="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" rev-parse --show-toplevel 2>&1 && printf x)"; then
       print_err "Failed to inspect Git checkout at $repo_dir:"; printf '%s\n' "$top_raw" >&2; return 1
     fi
-    top_dir="$(resolve_dir_x "${top_raw%$'\nx'}")"; top_dir="${top_dir%$'\nx'}"
+    top_dir="$(resolve_dir_x "${top_raw%$'\nx'}")" || return 1
+    top_dir="${top_dir%$'\nx'}"
     if [[ "$top_dir" != "$repo_dir" ]]; then
       print_err "Failed to verify Git checkout root at $repo_dir (resolved to $top_dir)."; return 1
     fi
@@ -172,7 +174,7 @@ cmd_update() {
   fi
 
   # 3. Refresh packages and verify Stow prerequisite.
-  run_platform_packages update "$profile" "$repo_dir" "$target" "$alt_target" "$skip_packages" "$dry_run" || return 1
+  run_platform_packages update "$profile" "$repo_dir" "$target" "$alt_target" "$skip_packages" "$dry_run" || return $?
   if ! command -v stow >/dev/null 2>&1; then
     if ((dry_run && skip_packages == 0 && alt_target == 0)); then
       print_plan "GNU Stow is not installed yet (pending package step); showing prospective links"

@@ -13,7 +13,7 @@ ensure_brew_on_path() {
 
 run_remote_installer() {
   local label="$1" url="$2" interp="$3" tmp_file rc=0
-  tmp_file="$(mktemp "${TMPDIR:-/tmp}/dot-dl.XXXXXX")"
+  tmp_file="$(mktemp "${TMPDIR:-/tmp}/dot-dl.XXXXXX")" || return 1
   if ! curl -fsSL "$url" -o "$tmp_file"; then
     rm -f -- "$tmp_file"; return 1
   fi
@@ -57,11 +57,15 @@ run_platform_packages() {
 
   if [[ "$profile" == "omarchy" ]]; then
     if ! command -v omarchy >/dev/null 2>&1; then
-      print_err "omarchy command not found on PATH; install packages manually or pass --skip-packages."
+      if [[ "$mode" == "update" ]]; then
+        print_err "omarchy command not found on PATH; pass --skip-packages to refresh links only."
+      else
+        print_err "omarchy command not found on PATH; install packages manually or pass --skip-packages."
+      fi
       return 1
     fi
     print_step "$verb Omarchy packages"
-    omarchy pkg add stow omarchy-zsh zsh-autosuggestions
+    omarchy pkg add stow omarchy-zsh zsh-autosuggestions || return $?
     return 0
   fi
 
@@ -79,7 +83,7 @@ run_platform_packages() {
       return 1
     fi
     print_step "Installing Homebrew"
-    run_remote_installer "Homebrew" "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" /bin/bash || return 1
+    run_remote_installer "Homebrew" "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" /bin/bash || return $?
     ensure_brew_on_path
     if ! command -v brew >/dev/null 2>&1; then
       print_err "Homebrew did not become available on PATH after installation."
@@ -93,7 +97,7 @@ run_platform_packages() {
 
 refresh_omarchy_fonts() {
   if command -v fc-cache >/dev/null 2>&1; then
-    fc-cache "$1/.local/share/fonts"
+    fc-cache "$1/.local/share/fonts" || return $?
   else
     print_warn "fc-cache not found on PATH; skipping font cache refresh"
   fi
