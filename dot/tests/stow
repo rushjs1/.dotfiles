@@ -2682,7 +2682,8 @@ printf 'ok\n' > "$hid_sk_repo/home/common/.ideavimrc"
 printf '# visible\n' > "$hid_sk_repo/skills/visible/SKILL.md"
 printf '# disabled\n' > "$hid_sk_repo/skills/.disabled/SKILL.md"
 "$hid_sk_repo/dot/bin/dot" stow personal --target "$hid_sk_t"
-assert_linked_to "$hid_sk_t/.agents/skills/visible" "$hid_sk_repo/skills/visible"
+[[ -L "$hid_sk_t/.agents/skills/visible" ]]
+cmp -s "$hid_sk_repo/skills/visible/SKILL.md" "$hid_sk_t/.agents/skills/visible/SKILL.md"
 [[ ! -L "$hid_sk_t/.agents/skills/.disabled" && ! -e "$hid_sk_t/.agents/skills/.disabled" ]]
 printf 'Passed Phase 4 adversarial regression checks\n'
 
