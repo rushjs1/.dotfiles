@@ -48,7 +48,8 @@ def checkout(repo, ref):
         .strip()
     )
     with tempfile.TemporaryDirectory(prefix="figma-audit-checkout-") as tmp:
-        work = Path(tmp) / "worktree"
+        # Resolve the temp root (a symlink on macOS) so containment checks compare like paths.
+        work = Path(tmp).resolve() / "worktree"
         git(root, "worktree", "add", "--quiet", "--detach", str(work), commit)
         try:
             yield work
@@ -160,7 +161,7 @@ def runtime_checkout(root, app):
         yield root
         return
     with tempfile.TemporaryDirectory(prefix="figma-audit-source-") as tmp:
-        dest = Path(tmp) / "checkout"
+        dest = Path(tmp).resolve() / "checkout"
         copy_working_source(root, dest)
         yield dest
 
