@@ -43,7 +43,7 @@ cmd_update() {
     parse_target_opt "$@" || return $?
     if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
     case "$1" in
-      help|--help|-h)  dot_usage update; return 0 ;;
+      help|--help|-h)  dot_help update; return 0 ;;
       --skip-pull)     skip_pull=1; shift ;;
       --skip-packages) skip_packages=1; shift ;;
       --dry-run|-n)    dry_run=1; shift ;;

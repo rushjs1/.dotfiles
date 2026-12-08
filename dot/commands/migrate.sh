@@ -10,7 +10,7 @@ cmd_migrate() {
     parse_target_opt "$@" || return $?
     if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
     case "$1" in
-      help|--help|-h) dot_usage migrate; return 0 ;;
+      help|--help|-h) dot_help migrate; return 0 ;;
       --apply) apply=1; shift ;;
       --from)
         [[ $# -ge 2 ]] || { print_err "Missing directory for --from"; return 2; }

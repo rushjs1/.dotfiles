@@ -9,7 +9,7 @@ cmd_init() {
     parse_target_opt "$@" || return $?
     if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
     case "$1" in
-      help|--help|-h)     dot_usage init; return 0 ;;
+      help|--help|-h)     dot_help init; return 0 ;;
       --backup-conflicts) backup_conflicts=1; shift ;;
       --skip-packages)    skip_packages=1; shift ;;
       --skip-git)         skip_git=1; shift ;;

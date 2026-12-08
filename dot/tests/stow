@@ -1076,7 +1076,8 @@ printf 'Passed client export checks\n'
   # Compatibility symlinks dot-{init,update,doctor,migrate,export} -> dot dispatch properly.
   for alias_cmd in init update doctor migrate export; do
     [[ -L "$repo_dir/dot/bin/dot-$alias_cmd" ]]
-    "$repo_dir/dot/bin/dot-$alias_cmd" --help | grep -qF "Usage: dot $alias_cmd"
+    alias_help="$("$repo_dir/dot/bin/dot-$alias_cmd" --help)"
+    grep -qF "Usage: dot $alias_cmd" <<< "$alias_help"
   done
 )
 printf 'Passed shared profile and preflight checks\n'

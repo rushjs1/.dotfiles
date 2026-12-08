@@ -11,7 +11,11 @@ _export_git_common_dir_x() {
 }
 
 cmd_export() {
-  case "${1:-}" in help|--help|-h) dot_usage export; return 0 ;; esac
+  case "${1:-}" in help|--help|-h) dot_help export; return 0 ;; esac
+  local arg
+  for arg in "$@"; do
+    case "$arg" in --help|-h) dot_help export; return 0 ;; esac
+  done
   if [[ $# -ne 1 ]]; then dot_usage export >&2; return 2; fi
   require_existing_dir "$1" "Export target" || return $?
 

@@ -24,8 +24,8 @@ _run_isolated_stow() {
 
 cmd_stow() {
   local action="$1"; shift
-  case "${1:-}" in help|--help|-h) dot_usage stow; return 0 ;; esac
-  if [[ $# -lt 1 ]]; then dot_usage stow >&2; return 2; fi
+  case "${1:-}" in help|--help|-h) dot_help "$action"; return 0 ;; esac
+  if [[ $# -lt 1 ]]; then dot_usage "$action" >&2; return 2; fi
 
   local profile="$1" dry_run=0; TARGET_ARG="$HOME"; shift
   while [[ $# -gt 0 ]]; do
@@ -33,8 +33,8 @@ cmd_stow() {
     if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
     case "$1" in
       --dry-run|-n)   dry_run=1; shift ;;
-      help|--help|-h) dot_usage stow; return 0 ;;
-      *) print_err "Unknown option: $1"; dot_usage stow >&2; return 2 ;;
+      help|--help|-h) dot_help "$action"; return 0 ;;
+      *) print_err "Unknown option: $1"; dot_usage "$action" >&2; return 2 ;;
     esac
   done
 

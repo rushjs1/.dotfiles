@@ -104,12 +104,15 @@ format_preflight_blocker() {
 
 _dot_cmd_usage() {
   case "$1" in
-    init)    printf '%s' 'dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]' ;;
-    update)  printf '%s' 'dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]' ;;
-    doctor)  printf '%s' 'dot doctor [personal|omarchy|client] [--target DIR]' ;;
-    stow|restow|unstow) printf '%s' 'dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
-    migrate) printf '%s' 'dot migrate [--apply] [--target DIR] [--from DIR]' ;;
-    export)  printf '%s' 'dot export DIR' ;;
+    init)     printf '%s' 'dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]' ;;
+    update)   printf '%s' 'dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]' ;;
+    doctor)   printf '%s' 'dot doctor [personal|omarchy|client] [--target DIR]' ;;
+    stow)     printf '%s' 'dot stow {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
+    restow)   printf '%s' 'dot restow {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
+    unstow)   printf '%s' 'dot unstow {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
+    stow-all) printf '%s' 'dot {stow|restow|unstow} {personal|omarchy|client} [--dry-run] [--target DIR]' ;;
+    migrate)  printf '%s' 'dot migrate [--apply] [--target DIR] [--from DIR]' ;;
+    export)   printf '%s' 'dot export DIR' ;;
   esac
 }
 
@@ -117,13 +120,15 @@ dot_usage() {
   local cmd="${1:-}"
   case "$cmd" in
     init|update|doctor|stow|restow|unstow|migrate|export)
-      printf 'Usage: %s\n' "$(_dot_cmd_usage "$cmd")" ;;
+      printf 'Usage: %s\n' "$(_dot_cmd_usage "$cmd")"
+      printf "Run 'dot %s --help' for options and examples.\n" "$cmd" ;;
     *)
       local c pfx="Usage: "
-      for c in init update doctor stow migrate export; do
+      for c in init update doctor stow-all migrate export; do
         printf '%s%s\n' "$pfx" "$(_dot_cmd_usage "$c")"
         pfx="       "
-      done ;;
+      done
+      printf "Run 'dot --help' for the full guide.\n" ;;
   esac
 }
 

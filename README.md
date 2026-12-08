@@ -17,6 +17,7 @@ GNU Stow links configuration files from `home/` into your home directory. `dot/b
 			export.sh         # writes the client profile into a standalone repository
 		lib/
 			terminal-output.sh # TTY/NO_COLOR-aware colored status glyphs and prompts
+			help.sh           # lazily loaded CLI overview and per-command help guides
 			cli.sh            # shared path, quoting, flag parsing, and usage helpers
 			profile.sh        # OS detection and stateless profile resolution
 			platform.sh       # Homebrew discovery, package install/refresh, and font cache

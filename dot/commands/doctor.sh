@@ -25,7 +25,7 @@ cmd_doctor() {
     parse_target_opt "$@" || return $?
     if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
     case "$1" in
-      help|--help|-h) dot_usage doctor; return 0 ;;
+      help|--help|-h) dot_help doctor; return 0 ;;
       -*) print_err "Unknown option: $1"; dot_usage doctor >&2; return 2 ;;
       *)
         [[ -z "$explicit_profile" ]] || { print_err "Unexpected argument: $1"; dot_usage doctor >&2; return 2; }
