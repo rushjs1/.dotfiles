@@ -441,7 +441,7 @@ grep -qF 'parent symlink or non-directory: .config/hypr' <<< "$dry_mig"
 # legacy skills, removes now-empty handoffs dir, and does NOT touch mig_shared/bindings.lua.
 "$mig_new_repo/dot/bin/dot" migrate --apply --from "$mig_old_repo" --target "$mig_target" >/dev/null 2>&1
 [[ -f "$mig_target/.gitconfig" && ! -L "$mig_target/.gitconfig" ]]
-[[ "$(HOME="$mig_target" XDG_CONFIG_HOME="$mig_target/.config" GIT_CONFIG_NOSYSTEM=1 env -u GIT_CONFIG_GLOBAL git config --get user.email)" == 'legacy-work@example.test' ]]
+[[ "$(HOME="$mig_target" XDG_CONFIG_HOME="$mig_target/.config" GIT_CONFIG_NOSYSTEM=1 env -u GIT_CONFIG_GLOBAL git config --global --includes --get user.email)" == 'legacy-work@example.test' ]]
 [[ ! -L "$mig_target/.zshrc" ]]
 [[ ! -L "$mig_target/.agents/skills/github-personal" ]]
 [[ ! -e "$mig_target/.agents/skills/handoffs" ]]
