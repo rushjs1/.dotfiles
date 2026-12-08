@@ -1198,6 +1198,114 @@ done
 [[ -d "$exp_nl_bk" && -f "$exp_nl_bk/.agents/skills/handoffs/SKILL.md" ]] || exit 1
 rm -rf "$exp_nl_sib" "$exp_nl_home"
 
+# 12c. Adversarial regressions for standalone install.sh (Astra 6.2 review findings):
+#      - .local/.local/share protected from moving; removing herdr/Code/User never folds .config or Library
+#      - packaged .gitignore is linked (not silently ignored by Stow after backing up local file)
+#      - non-canonical ./.dotfiles/home/.zshrc caught in preflight before any backup moves
+#      - mode-000 subtree under Code/User and mode-000 .dotfiles-backups abort before moving any backup
+#      - FIFO at target path is hard-blocked (never moved)
+#      - stale nested skill link (.agents/skills/handoffs/SKILL.md), removed folded Code/User,
+#        and removed Library/Preferences file are pruned cleanly
+exp_adv_repo="$scratch/export-adv-repo"
+cp -RP "$export_repo" "$exp_adv_repo"
+mkdir -p "$exp_adv_repo/home/.local/share/my-app"
+printf 'app\n' > "$exp_adv_repo/home/.local/share/my-app/config"
+printf '*.tmp\n' > "$exp_adv_repo/home/.gitignore"
+
+# Symlinked .local must hard-refuse with zero backups.
+exp_local_home="$scratch/export-local-sym"
+exp_local_ext="$scratch/export-local-ext"
+mkdir -p "$exp_local_home" "$exp_local_ext"
+ln -s "$exp_local_ext" "$exp_local_home/.local"
+if HOME="$exp_local_home" PATH="$export_nobrew_bin" "$exp_adv_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
+  printf 'Expected exported install.sh to refuse symlinked .local.\n' >&2; exit 1
+fi
+[[ -L "$exp_local_home/.local" && ! -d "$exp_local_home/.dotfiles-backups" ]] || exit 1
+
+# Packaged .gitignore replaces backed-up local .gitignore (never leaves ~/.gitignore missing).
+exp_gi_home="$scratch/export-gi-home"
+mkdir -p "$exp_gi_home"
+printf 'local-gi\n' > "$exp_gi_home/.gitignore"
+HOME="$exp_gi_home" PATH="$export_nobrew_bin" "$exp_adv_repo/install.sh" --backup-conflicts --skip-packages >/dev/null
+[[ -L "$exp_gi_home/.gitignore" ]] || exit 1
+cmp -s "$exp_adv_repo/home/.gitignore" "$exp_gi_home/.gitignore" || exit 1
+
+# Removing herdr and Code/User still keeps .config and Library as real directories across reruns.
+exp_trim_repo="$scratch/export-trim-repo"
+cp -RP "$export_repo" "$exp_trim_repo"
+rm -rf "$exp_trim_repo/home/.config/herdr" "$exp_trim_repo/home/Library/Application Support/Code/User"
+mkdir -p "$exp_trim_repo/home/Library/Preferences"
+printf 'pref\n' > "$exp_trim_repo/home/Library/Preferences/test.plist"
+exp_trim_home="$scratch/export-trim-home"
+mkdir -p "$exp_trim_home"
+HOME="$exp_trim_home" PATH="$export_nobrew_bin" "$exp_trim_repo/install.sh" --skip-packages >/dev/null
+[[ -d "$exp_trim_home/.config" && ! -L "$exp_trim_home/.config" ]] || exit 1
+[[ -d "$exp_trim_home/Library" && ! -L "$exp_trim_home/Library" ]] || exit 1
+HOME="$exp_trim_home" PATH="$export_nobrew_bin" "$exp_trim_repo/install.sh" --skip-packages >/dev/null
+# Removing test.plist prunes the dangling Library/Preferences link.
+rm -f "$exp_trim_repo/home/Library/Preferences/test.plist"
+HOME="$exp_trim_home" PATH="$export_nobrew_bin" "$exp_trim_repo/install.sh" --skip-packages >/dev/null
+[[ ! -L "$exp_trim_home/Library/Preferences/test.plist" ]] || exit 1
+
+# Non-canonical ./.dotfiles/home/.zshrc is caught in preflight (backed up and replaced cleanly).
+exp_nc_home="$scratch/export-noncanon-home"
+mkdir -p "$exp_nc_home"
+cp -RP "$export_repo" "$exp_nc_home/.dotfiles"
+printf 'local-idea\n' > "$exp_nc_home/.ideavimrc"
+ln -s './.dotfiles/home/.zshrc' "$exp_nc_home/.zshrc"
+if HOME="$exp_nc_home" PATH="$export_nobrew_bin" "$exp_nc_home/.dotfiles/install.sh" --skip-packages >/dev/null 2>&1; then
+  printf 'Expected non-canonical ./.dotfiles/home/.zshrc to fail preflight.\n' >&2; exit 1
+fi
+[[ ! -d "$exp_nc_home/.dotfiles-backups" ]] || exit 1
+HOME="$exp_nc_home" PATH="$export_nobrew_bin" "$exp_nc_home/.dotfiles/install.sh" --backup-conflicts --skip-packages >/dev/null
+[[ "$(readlink "$exp_nc_home/.zshrc")" == ".dotfiles/home/.zshrc" ]] || exit 1
+
+# Mode-000 dir under Code/User and mode-000 .dotfiles-backups abort BEFORE moving any backup.
+exp_unr_home="$scratch/export-unr-home"
+mkdir -p "$exp_unr_home/Library/Application Support/Code/User/locked"
+printf 'keep-idea\n' > "$exp_unr_home/.ideavimrc"
+chmod 000 "$exp_unr_home/Library/Application Support/Code/User/locked"
+if HOME="$exp_unr_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
+  chmod 700 "$exp_unr_home/Library/Application Support/Code/User/locked"
+  printf 'Expected unreadable Code/User subtree to abort before moving backups.\n' >&2; exit 1
+fi
+chmod 700 "$exp_unr_home/Library/Application Support/Code/User/locked"
+[[ -f "$exp_unr_home/.ideavimrc" && ! -d "$exp_unr_home/.dotfiles-backups" ]] || exit 1
+
+exp_bk000="$scratch/export-bk000"
+mkdir -p "$exp_bk000/.dotfiles-backups"
+printf 'keep-idea\n' > "$exp_bk000/.ideavimrc"
+chmod 000 "$exp_bk000/.dotfiles-backups"
+if HOME="$exp_bk000" PATH="$export_nobrew_bin" "$export_repo/install.sh" --dry-run --backup-conflicts --skip-packages >/dev/null 2>&1; then
+  chmod 700 "$exp_bk000/.dotfiles-backups"
+  printf 'Expected mode-000 .dotfiles-backups to fail --dry-run --backup-conflicts.\n' >&2; exit 1
+fi
+chmod 700 "$exp_bk000/.dotfiles-backups"
+
+# FIFO special file at managed path is hard-blocked even with --backup-conflicts.
+exp_fifo_home="$scratch/export-fifo-home"
+mkdir -p "$exp_fifo_home"
+mkfifo "$exp_fifo_home/.ideavimrc"
+if HOME="$exp_fifo_home" PATH="$export_nobrew_bin" "$export_repo/install.sh" --backup-conflicts --skip-packages >/dev/null 2>&1; then
+  printf 'Expected FIFO at .ideavimrc to be refused.\n' >&2; exit 1
+fi
+[[ -p "$exp_fifo_home/.ideavimrc" && ! -d "$exp_fifo_home/.dotfiles-backups" ]] || exit 1
+
+# Stale nested skill link (.agents/skills/handoffs/SKILL.md) and removed folded Code/User are pruned.
+exp_nest_repo="$scratch/export-nest-repo"
+cp -RP "$export_repo" "$exp_nest_repo"
+rm -rf "$exp_nest_repo/home/.agents/skills/handoffs" "$exp_nest_repo/home/.claude/skills/handoffs" \
+  "$exp_nest_repo/home/Library/Application Support/Code/User"
+exp_nest_home="$scratch/export-nest-home"
+mkdir -p "$exp_nest_home/.agents/skills/handoffs" "$exp_nest_home/Library/Application Support/Code"
+printf 'keep-note\n' > "$exp_nest_home/.agents/skills/handoffs/note.txt"
+ln -s "../../../../export-nest-repo/home/.agents/skills/handoffs/SKILL.md" "$exp_nest_home/.agents/skills/handoffs/SKILL.md"
+ln -s "../../../../export-nest-repo/home/Library/Application Support/Code/User" "$exp_nest_home/Library/Application Support/Code/User"
+HOME="$exp_nest_home" PATH="$export_nobrew_bin" "$exp_nest_repo/install.sh" --skip-packages >/dev/null
+[[ ! -L "$exp_nest_home/.agents/skills/handoffs/SKILL.md" ]] || exit 1
+[[ -f "$exp_nest_home/.agents/skills/handoffs/note.txt" ]] || exit 1
+[[ ! -L "$exp_nest_home/Library/Application Support/Code/User" ]] || exit 1
+
 printf 'Passed client export checks\n'
 
 # 13. Shared profile evidence, verified legacy detector, structured preflight blockers, and symlink aliases.
@@ -1727,7 +1835,116 @@ fi
 grep -qF '1 completed backup(s) remain in' <<< "$rs_mv_out"
 [[ -f "$rs_mvfail/.claude/skills/handoffs/SKILL.md" ]]
 rs_mv_bk="$(find "$rs_mvfail/.dotfiles-backups" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-[[ -f "$rs_mv_bk/.agents/skills/handoffs/SKILL.md" ]]
+[[ -f "$rs_mv_bk/.agents/skills/handoffs/SKILL.md" ]] || exit 1
+
+# 15d-adversarial. Astra 6.2 review regressions for dot CLI:
+# - EACCES on canonical skill dir or unreadable .config subdir never removes live skill link
+# - packaged .gitignore is actually linked after backing up local .gitignore
+# - mode-000 dir under Code/User aborts restow --backup-conflicts before moving any backup
+# - legacy .gitconfig and non-overlapping other-profile .wezterm.lua block restow --backup-conflicts
+# - single-run restow/unstow client prunes deselected live skill even when last client config link is retired
+# - FIFO special file at managed path is hard-blocked even with --backup-conflicts
+adv_sk_repo="$scratch/adv-sk-repo"
+adv_sk_home="$scratch/adv-sk-home"
+copy_dot_runtime "$repo_dir" "$adv_sk_repo"
+mkdir -p "$adv_sk_repo/home/common" "$adv_sk_repo/home/full" "$adv_sk_repo/skills/api" "$adv_sk_home"
+printf 'idea\n' > "$adv_sk_repo/home/common/.ideavimrc"
+printf '*.log\n' > "$adv_sk_repo/home/common/.gitignore"
+printf 'zsh\n' > "$adv_sk_repo/home/full/.zshrc"
+printf '# api\n' > "$adv_sk_repo/skills/api/SKILL.md"
+"$adv_sk_repo/dot/bin/dot" stow personal --target "$adv_sk_home"
+chmod 000 "$adv_sk_repo/skills/api"
+if "$adv_sk_repo/dot/bin/dot" restow personal --target "$adv_sk_home" >/dev/null 2>&1; then
+  chmod 700 "$adv_sk_repo/skills/api"
+  printf 'Expected mode-000 canonical skill dir to fail restow instead of pruning live link.\n' >&2; exit 1
+fi
+chmod 700 "$adv_sk_repo/skills/api"
+[[ -L "$adv_sk_home/.agents/skills/api" ]] || exit 1
+
+# Packaged .gitignore backed up and actually linked by dot restow --backup-conflicts.
+adv_gi_home="$scratch/adv-gi-home"
+mkdir -p "$adv_gi_home"
+printf 'local-gi\n' > "$adv_gi_home/.gitignore"
+"$adv_sk_repo/dot/bin/dot" restow personal --backup-conflicts --target "$adv_gi_home" >/dev/null
+[[ -L "$adv_gi_home/.gitignore" ]] || exit 1
+cmp -s "$adv_sk_repo/home/common/.gitignore" "$adv_gi_home/.gitignore" || exit 1
+
+# Mixed home with unreadable .config subdir must NOT downgrade detection to client and prune live api link.
+adv_mix_home="$scratch/adv-mix-unr"
+mkdir -p "$adv_mix_home/.config/ghostty" "$adv_mix_home/.agents/skills"
+"$dot" stow client --target "$adv_mix_home"
+rm -f "$adv_mix_home/.config/ghostty/config"
+rel_full_gh="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/full/.config/ghostty/config" "$adv_mix_home/.config/ghostty")"
+ln -s "$rel_full_gh" "$adv_mix_home/.config/ghostty/config"
+ln -s "$repo_dir/skills/api" "$adv_mix_home/.agents/skills/api"
+chmod 000 "$adv_mix_home/.config/ghostty"
+"$dot" restow client --target "$adv_mix_home" >/dev/null 2>&1 || true
+chmod 700 "$adv_mix_home/.config/ghostty"
+[[ -L "$adv_mix_home/.agents/skills/api" ]] || exit 1
+
+# Mode-000 dir under Code/User aborts dot restow --backup-conflicts BEFORE moving .ideavimrc.
+adv_unr_rs="$scratch/adv-unr-restow"
+mkdir -p "$adv_unr_rs/Library/Application Support/Code/User/locked"
+printf 'keep-idea\n' > "$adv_unr_rs/.ideavimrc"
+chmod 000 "$adv_unr_rs/Library/Application Support/Code/User/locked"
+if "$dot" restow client --backup-conflicts --target "$adv_unr_rs" >/dev/null 2>&1; then
+  chmod 700 "$adv_unr_rs/Library/Application Support/Code/User/locked"
+  printf 'Expected unreadable Code/User subtree to fail restow --backup-conflicts before backup.\n' >&2; exit 1
+fi
+chmod 700 "$adv_unr_rs/Library/Application Support/Code/User/locked"
+[[ -f "$adv_unr_rs/.ideavimrc" && ! -d "$adv_unr_rs/.dotfiles-backups" ]] || exit 1
+
+# Legacy .gitconfig and non-overlapping other-profile .wezterm.lua block dot restow client --backup-conflicts.
+adv_leg_rs="$scratch/adv-leg-restow"
+mkdir -p "$adv_leg_rs"
+ln -s "$repo_dir/.gitconfig" "$adv_leg_rs/.gitconfig"
+printf 'keep-idea\n' > "$adv_leg_rs/.ideavimrc"
+if "$dot" restow client --backup-conflicts --target "$adv_leg_rs" >/dev/null 2>&1; then
+  printf 'Expected legacy .gitconfig to block restow --backup-conflicts.\n' >&2; exit 1
+fi
+[[ -f "$adv_leg_rs/.ideavimrc" && ! -d "$adv_leg_rs/.dotfiles-backups" ]] || exit 1
+
+adv_other_rs="$scratch/adv-other-restow"
+mkdir -p "$adv_other_rs"
+rel_wez="$(perl -MFile::Spec -e 'print File::Spec->abs2rel($ARGV[0], $ARGV[1])' "$repo_dir/home/full/.wezterm.lua" "$adv_other_rs")"
+ln -s "$rel_wez" "$adv_other_rs/.wezterm.lua"
+printf 'keep-idea\n' > "$adv_other_rs/.ideavimrc"
+if "$dot" restow client --backup-conflicts --target "$adv_other_rs" >/dev/null 2>&1; then
+  printf 'Expected full-profile .wezterm.lua to block restow client --backup-conflicts.\n' >&2; exit 1
+fi
+[[ -f "$adv_other_rs/.ideavimrc" && ! -d "$adv_other_rs/.dotfiles-backups" ]] || exit 1
+
+# Single-run restow client and unstow client prune deselected live skill even when last client config link is removed.
+adv_1run_repo="$scratch/adv-1run-repo"
+adv_1run_home="$scratch/adv-1run-home"
+copy_dot_runtime "$repo_dir" "$adv_1run_repo"
+mkdir -p "$adv_1run_repo/home/common" "$adv_1run_repo/home/client" "$adv_1run_repo/skills/handoffs" "$adv_1run_repo/skills/incremental-commits" "$adv_1run_repo/skills/simplification" "$adv_1run_repo/skills/api" "$adv_1run_home"
+printf 'c\n' > "$adv_1run_repo/home/common/.ideavimrc"
+printf 'z\n' > "$adv_1run_repo/home/client/.retired"
+for s in handoffs incremental-commits simplification api; do
+  printf '# %s\n' "$s" > "$adv_1run_repo/skills/$s/SKILL.md"
+done
+"$adv_1run_repo/dot/bin/dot" stow client --target "$adv_1run_home"
+ln -s "$adv_1run_repo/skills/api" "$adv_1run_home/.agents/skills/api"
+rm -f "$adv_1run_repo/home/client/.retired"
+"$adv_1run_repo/dot/bin/dot" restow client --target "$adv_1run_home" >/dev/null
+[[ ! -L "$adv_1run_home/.agents/skills/api" ]] || exit 1
+
+# Same single-run guarantee for unstow client.
+printf 'z\n' > "$adv_1run_repo/home/client/.zshrc"
+"$adv_1run_repo/dot/bin/dot" restow client --target "$adv_1run_home" >/dev/null
+ln -s "$adv_1run_repo/skills/api" "$adv_1run_home/.agents/skills/api"
+"$adv_1run_repo/dot/bin/dot" unstow client --target "$adv_1run_home" >/dev/null
+[[ ! -L "$adv_1run_home/.agents/skills/api" ]] || exit 1
+
+# FIFO special file at managed path is hard-blocked by dot restow --backup-conflicts.
+adv_fifo_rs="$scratch/adv-fifo-restow"
+mkdir -p "$adv_fifo_rs"
+mkfifo "$adv_fifo_rs/.ideavimrc"
+if "$dot" restow client --backup-conflicts --target "$adv_fifo_rs" >/dev/null 2>&1; then
+  printf 'Expected FIFO at .ideavimrc to be refused by restow --backup-conflicts.\n' >&2; exit 1
+fi
+[[ -p "$adv_fifo_rs/.ideavimrc" && ! -d "$adv_fifo_rs/.dotfiles-backups" ]] || exit 1
 
 # 15e. Partial brew bundle failure links settings when stow exists, skips NVM/Valet, and exits 1.
 in_part_stubs="$scratch/init-partial-stubs"

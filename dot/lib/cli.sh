@@ -37,6 +37,8 @@ check_backup_root_safe() {
     print_err "Refusing to write backups through symlinked directory: $root_dir"; return 1
   elif [[ -e "$root_dir" && ! -d "$root_dir" ]]; then
     print_err "Backup root exists and is not a directory: $root_dir"; return 1
+  elif [[ -d "$root_dir" && ( ! -r "$root_dir" || ! -w "$root_dir" || ! -x "$root_dir" ) ]]; then
+    print_err "Backup root is not readable and writable: $root_dir"; return 1
   fi
 }
 
@@ -143,6 +145,7 @@ format_preflight_blocker() {
     other_profile)         printf 'Conflict: target path belongs to another profile package (%s): %s\n' "$detail" "$target/$rel" ;;
     parent_symlink)        printf 'Conflict: parent path is a symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
     parent_file)           printf 'Conflict: parent path is not a directory: %s\n' "$target/$rel" ;;
+    parent_special)        printf 'Conflict: parent path is a special file: %s\n' "$target/$rel" ;;
     shared_parent_symlink) printf 'Conflict: shared parent directory is a symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
     shared_parent_file)    printf 'Conflict: shared parent directory is not a directory: %s\n' "$target/$rel" ;;
     skill_parent_symlink)  printf 'Conflict: shared skill directory ancestor is a symlink: %s -> %s\n' "$target/$rel" "$detail" ;;
@@ -151,6 +154,7 @@ format_preflight_blocker() {
     conflict_skill_dir)    printf 'Conflict: existing skill directory at target path: %s\n' "$target/$rel" ;;
     conflict_dir)          printf 'Conflict: existing directory at target path: %s\n' "$target/$rel" ;;
     conflict_file)         printf 'Conflict: existing target path: %s\n' "$target/$rel" ;;
+    conflict_special)      printf 'Conflict: existing special file at target path: %s\n' "$target/$rel" ;;
   esac
 }
 

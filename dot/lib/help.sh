@@ -131,7 +131,7 @@ _dot_help_init() {
   printf '\n'
   _h_note "Requires a host-compatible profile even with --target; passing \$HOME explicitly runs host steps."
   _h_note "Plain --dry-run reports conflicts and exits 1; --backup-conflicts --dry-run previews full plan."
-  _h_note "Refuses legacy pre-Stow symlinks (run dot migrate --apply), config-file directories, and symlinked shared/skill roots."
+  _h_note "Refuses legacy pre-Stow symlinks (run dot migrate --apply), config-file directories, special files, and foreign shared/skill root symlinks."
   _h_sec "EXAMPLES"
   _h_ex "dot/bin/dot init --dry-run" "Check stock /etc/skel or existing conflicts before PATH is configured"
   _h_ex "dot init --backup-conflicts" "Back up conflicting files under ~/.dotfiles-backups/ and initialize"
@@ -206,7 +206,7 @@ _dot_help_stow() {
     restow)
       _h_note "Prunes owned stale/dangling config and skill links first (including deselected client skills and file-to-directory renames)."
       _h_note "Runs isolated GNU Stow (--no-folding, ~/.stowrc ignored) and links missing 4-root skills; with --backup-conflicts or stale configs, --dry-run prints prospective inspector links."
-      _h_note "With --backup-conflicts, backs up conflicting files, foreign symlinks, and real skill directories while still refusing config directories, shared/skill root symlinks, and legacy links." ;;
+      _h_note "With --backup-conflicts, backs up conflicting files, foreign symlinks, and real skill directories while still refusing config directories, special files, foreign shared/skill root symlinks, other-profile links, and legacy links." ;;
     unstow)
       _h_note "Removes owned config and 4-root skill symlinks directly via the inspector without invoking GNU Stow."
       _h_note "Re-verifies exact package/skill ownership right before each unlink and never removes foreign files or links." ;;
