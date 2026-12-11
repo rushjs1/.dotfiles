@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+
+_stow_link() {
+  local repo_dir="$1" target="$2" profile="$3" dry_run="$4" tmp="$5"; shift 5
+  local stow_args=(--dir="$repo_dir/home" --target="$target" --no-folding '--ignore=(^|/)\.DS_Store$') root name exp
+  if ((dry_run)); then stow_args+=(--simulate --verbose); fi
+  mkdir -p "$tmp/sandbox" || return $?
+  # Replace Stow's built-in ignore list so only .DS_Store is skipped (matching inspect.pl).
+  printf '\\.DS_Store\n' > "$tmp/sandbox/.stow-global-ignore" || return $?
+  ( cd -- "$tmp/sandbox" && HOME="$tmp/sandbox" stow "${stow_args[@]}" --stow "$@" ) || return $?
+
+  dot_inspect missing-skills "$repo_dir" "$target" "$profile" >"$tmp/skills" || return $?
+  while read_fields root name exp; do
+    if ((dry_run)); then printf 'LINK: %s/%s => %s\n' "$root" "$name" "$exp"
+    else mkdir -p "$target/$root" && ln -s "$exp" "$target/$root/$name" || return $?; fi
+  done < "$tmp/skills"
+}
+
+cmd_stow() {
+  local action="$1"; shift
+  case "${1:-}" in help|--help|-h) dot_help "$action"; return 0 ;; esac
+  if [[ $# -lt 1 ]]; then dot_usage "$action" >&2; return 2; fi
+
+  local profile="$1" dry_run=0 backup_conflicts=0 packages; shift
+  local target_arg="$HOME" show_help=0
+  parse_options "$action" "$@" || return $?
+  if ((show_help)); then dot_help "$action"; return 0; fi
+  set_profile_packages "$profile" || return $?
+  local repo_dir="$DOTFILES_DIR" target target_flag alt_target
+  resolve_target "$target_arg" || return $?
+
+  dot_mktemp_dir stow || return 1
+  local cmd_tmp="$_DOT_CMD_TMP" backup_dir="" client_before_unlink=0 installed_ev conflict kind
+  local all_msgs hard_kinds hard_msgs backup_kinds backup_rels
+
+  if [[ "$action" == "unstow" ]]; then
+    client_before_unlink="$(dot_inspect verified-client "$repo_dir" "$target")" || return $?
+    for kind in cfg skills; do
+      dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 0 "$dry_run" "$client_before_unlink" || return $?
+    done
+    return 0
+  fi
+
+  if ! command -v stow >/dev/null 2>&1; then
+    print_err "GNU Stow is not installed. Install it with 'brew install stow' or 'omarchy pkg add stow'."; return 1
+  fi
+  if ((backup_conflicts)); then
+    refuse_legacy_links "$repo_dir" "$target" "$cmd_tmp/legacy" || {
+      (($? == 2)) || print_err "Run dot/bin/dot migrate --apply$target_flag before restowing with --backup-conflicts."
+      return 1
+    }
+    installed_ev="$(dot_inspect profile "$repo_dir" "$target")" || return 1
+    if [[ "$installed_ev" == "mixed" ]]; then
+      print_err "Mixed profile links detected in $target (both client and full/omarchy links exist)."
+      print_err "Unstow one profile first before restowing with --backup-conflicts."
+      return 1
+    fi
+    conflict="$(installed_profile_conflict "$profile" "$installed_ev")"
+    if [[ -n "$conflict" ]]; then
+      print_err "Target $target currently has $conflict links installed."
+      print_err "Run dot/bin/dot unstow $conflict$target_flag before restowing $profile."
+      return 1
+    fi
+  fi
+
+  local allow_dangling=0
+  if [[ "$action" == "restow" ]]; then allow_dangling=1; fi
+  dot_inspect preflight "$repo_dir" "$target" "$profile" "$allow_dangling" >"$cmd_tmp/preflight" || return 1
+  load_preflight_blockers "$cmd_tmp/preflight"
+  if ((${#all_msgs[@]} && !backup_conflicts)); then
+    print_err "${all_msgs[@]}"
+    if [[ "$action" == "restow" && ${#hard_msgs[@]} -eq 0 ]]; then
+      print_err "No files were changed. Move the conflicting paths aside or rerun with: dot/bin/dot restow $profile --backup-conflicts$target_flag"
+    fi
+    return 1
+  fi
+  if ((${#hard_msgs[@]})); then
+    print_err "${hard_msgs[@]}" "Blocking paths above require manual review (not backed up automatically)."
+    return 1
+  fi
+  if ((${#backup_rels[@]})); then check_backup_root_safe "$target" || return 1; fi
+
+  if [[ "$action" == "stow" ]]; then
+    _stow_link "$repo_dir" "$target" "$profile" "$dry_run" "$cmd_tmp" "${packages[@]}" || return $?
+    return 0
+  fi
+
+  client_before_unlink="$(dot_inspect verified-client "$repo_dir" "$target")" || return $?
+  for kind in cfg skills; do
+    dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 1 1 "$client_before_unlink" >"$cmd_tmp/pruned_$kind" || return $?
+  done
+
+  if ((dry_run)); then
+    if [[ ${#backup_rels[@]} -gt 0 ]]; then print_backup_plan "$target" restow-conflicts; fi
+    cat "$cmd_tmp/pruned_cfg" "$cmd_tmp/pruned_skills"
+    if [[ -s "$cmd_tmp/pruned_cfg" || ${#backup_rels[@]} -gt 0 ]]; then
+      dot_inspect prospective "$repo_dir" "$target" "$profile" || return $?
+    else
+      _stow_link "$repo_dir" "$target" "$profile" 1 "$cmd_tmp" "${packages[@]}" || return $?
+    fi
+    return 0
+  fi
+
+  if [[ ${#backup_rels[@]} -gt 0 ]]; then
+    backup_conflict_paths "$repo_dir" "$target" "$profile" restow-conflicts || return 1
+  fi
+  for kind in cfg skills; do
+    dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 1 0 "$client_before_unlink" || return $?
+  done
+  _stow_link "$repo_dir" "$target" "$profile" 0 "$cmd_tmp" "${packages[@]}" || {
+    local link_rc=$?
+    if [[ -n "$backup_dir" ]]; then print_err "Linking failed; backed-up files remain preserved in $backup_dir"; fi
+    return "$link_rc"
+  }
+}

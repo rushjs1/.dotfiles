@@ -5,7 +5,7 @@ but are no longer part of the active dotfiles setup.
 
 ## Neovim
 
-The active Neovim configuration is `../nvim-lazy`.
+The active Neovim configuration is `../home/common/.config/nvim`.
 
 The `neovim/` directory contains previous configs such as `nvim-packer` and
 `nvim-kickstart`. They remain tracked for history and reference, but Telescope

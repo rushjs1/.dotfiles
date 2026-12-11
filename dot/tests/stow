@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PYTHONDONTWRITEBYTECODE=1
+repo_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+dot="$repo_dir/dot/bin/dot"
+pty_driver="$repo_dir/dot/tests/pty_driver.py"
+# shellcheck source=./fixtures.sh
+source "$repo_dir/dot/tests/fixtures.sh"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-stow.XXXXXX")"
+scratch="$(CDPATH='' cd -- "$scratch" && pwd -P)"
+trap 'rm -rf -- "$scratch"' EXIT
+
+for suite in links export lifecycle update failures cli; do
+  (
+    scratch="$scratch/$suite"
+    mkdir "$scratch"
+    source "$repo_dir/dot/tests/$suite.sh"
+  )
+done
