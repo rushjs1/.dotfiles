@@ -29,16 +29,38 @@ resolve_target() {
   fi
 }
 
-# Parse --target DIR / --target=DIR. Sets PARSE_SHIFT (0 if not matched) and TARGET_ARG.
-parse_target_opt() {
-  PARSE_SHIFT=0
-  case "$1" in
-    --target)
-      [[ $# -ge 2 ]] || { print_err "Missing directory for --target"; return 2; }
-      TARGET_ARG="$2"; PARSE_SHIFT=2 ;;
-    --target=*)
-      TARGET_ARG="${1#--target=}"; PARSE_SHIFT=1 ;;
-  esac
+# Bash 3.2 has no namerefs. Each command declares the options it accepts as locals.
+parse_options() {
+  local command="$1"; shift
+  while (($#)); do
+    case "$1" in
+      help|--help|-h) show_help=1; return 0 ;;
+      --target)
+        (($# >= 2)) || { print_err "Missing directory for --target"; return 2; }
+        target_arg="$2"; shift 2; continue ;;
+      --target=*) target_arg="${1#*=}"; shift; continue ;;
+    esac
+    case "$command:$1" in
+      init:--backup-conflicts|restow:--backup-conflicts) backup_conflicts=1 ;;
+      init:--skip-packages|update:--skip-packages) skip_packages=1 ;;
+      init:--skip-git)   skip_git=1 ;;
+      init:--with-valet) with_valet=1 ;;
+      update:--skip-pull) skip_pull=1 ;;
+      migrate:--apply) apply=1 ;;
+      migrate:--from)
+        (($# >= 2)) || { print_err "Missing directory for --from"; return 2; }
+        from_arg="$2"; shift ;;
+      migrate:--from=*) from_arg="${1#*=}" ;;
+      init:--dry-run|update:--dry-run|stow:--dry-run|restow:--dry-run|unstow:--dry-run|\
+      init:-n|update:-n|stow:-n|restow:-n|unstow:-n) dry_run=1 ;;
+      init:-*|update:-*|doctor:-*|migrate:*|stow:*|restow:*|unstow:*)
+        print_err "Unknown option: $1"; dot_usage "$command" >&2; return 2 ;;
+      *)
+        [[ -z "$explicit_profile" ]] || { print_err "Unexpected argument: $1"; dot_usage "$command" >&2; return 2; }
+        explicit_profile="$1" ;;
+    esac
+    shift
+  done
 }
 
 # Colon-free so it can sit in GIT_CEILING_DIRECTORIES, which is colon-separated.

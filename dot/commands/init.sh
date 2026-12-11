@@ -1,36 +1,18 @@
 #!/usr/bin/env bash
-# `dot init [personal|omarchy|client] [--backup-conflicts] [--skip-packages] [--skip-git] [--with-valet] [--dry-run] [--target DIR]`
 # Idempotent new-machine bootstrap: preflight, safe conflict backups, packages, links, runtime, and local Git setup.
 
 cmd_init() {
   local explicit_profile="" backup_conflicts=0 skip_packages=0 skip_git=0 with_valet=0 dry_run=0
-  TARGET_ARG="$HOME"
-  while [[ $# -gt 0 ]]; do
-    parse_target_opt "$@" || return $?
-    if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
-    case "$1" in
-      help|--help|-h)     dot_help init; return 0 ;;
-      --backup-conflicts) backup_conflicts=1; shift ;;
-      --skip-packages)    skip_packages=1; shift ;;
-      --skip-git)         skip_git=1; shift ;;
-      --with-valet)       with_valet=1; shift ;;
-      --dry-run|-n)       dry_run=1; shift ;;
-      -*) print_err "Unknown option: $1"; dot_usage init >&2; return 2 ;;
-      *)
-        [[ -z "$explicit_profile" ]] || { print_err "Unexpected argument: $1"; dot_usage init >&2; return 2; }
-        explicit_profile="$1"; shift ;;
-    esac
-  done
-
+  local target_arg="$HOME" show_help=0
+  parse_options init "$@" || return $?
+  if ((show_help)); then dot_help init; return 0; fi
   local repo_dir="$DOTFILES_DIR" target target_flag alt_target profile
-  resolve_target "$TARGET_ARG" || return $?
+  resolve_target "$target_arg" || return $?
   resolve_host_profile "$repo_dir" "$target" "$target_flag" "$explicit_profile" || return $?
-  profile="$RESOLVED_PROFILE"
 
   dot_mktemp_dir init || return 1
   local cmd_tmp="$_DOT_CMD_TMP"
 
-  # 0. Pre-flight inventory BEFORE any package call or target mutation.
   refuse_legacy_links "$repo_dir" "$target" "$cmd_tmp/legacy" || {
     (($? == 2)) || printf 'Preview with: dot/bin/dot migrate%s\nApply with:   dot/bin/dot migrate --apply%s\nThen rerun:   dot/bin/dot init %s%s\n' \
       "$target_flag" "$target_flag" "$profile" "$target_flag" >&2
@@ -90,7 +72,6 @@ cmd_init() {
     fi
   fi
 
-  # 3. Back up conflicting files, foreign symlinks, and real skill directories safely.
   local backup_dir=""
   if ((dry_run == 0)) && [[ ${#backup_rels[@]} -gt 0 ]]; then
     backup_conflict_paths "$repo_dir" "$target" "$profile" init-conflicts || return 1

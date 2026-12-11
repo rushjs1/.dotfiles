@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# `dot update [personal|omarchy|client] [--skip-pull] [--skip-packages] [--dry-run] [--target DIR]`
 # Safe fast-forward pull, post-pull preflight, package refresh, restow, and post-update doctor.
 
 _check_ignored_incoming_collisions() {
@@ -38,26 +37,12 @@ _check_ignored_incoming_collisions() {
 
 cmd_update() {
   local explicit_profile="" skip_pull=0 skip_packages=0 dry_run=0
-  TARGET_ARG="$HOME"
-  while [[ $# -gt 0 ]]; do
-    parse_target_opt "$@" || return $?
-    if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
-    case "$1" in
-      help|--help|-h)  dot_help update; return 0 ;;
-      --skip-pull)     skip_pull=1; shift ;;
-      --skip-packages) skip_packages=1; shift ;;
-      --dry-run|-n)    dry_run=1; shift ;;
-      -*) print_err "Unknown option: $1"; dot_usage update >&2; return 2 ;;
-      *)
-        [[ -z "$explicit_profile" ]] || { print_err "Unexpected argument: $1"; dot_usage update >&2; return 2; }
-        explicit_profile="$1"; shift ;;
-    esac
-  done
-
+  local target_arg="$HOME" show_help=0
+  parse_options update "$@" || return $?
+  if ((show_help)); then dot_help update; return 0; fi
   local repo_dir="$DOTFILES_DIR" target target_flag alt_target profile
-  resolve_target "$TARGET_ARG" || return $?
+  resolve_target "$target_arg" || return $?
   resolve_host_profile "$repo_dir" "$target" "$target_flag" "$explicit_profile" || return $?
-  profile="$RESOLVED_PROFILE"
 
   dot_mktemp_dir update || return 1
   local cmd_tmp="$_DOT_CMD_TMP"

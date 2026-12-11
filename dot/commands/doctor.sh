@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# `dot doctor [personal|omarchy|client] [--target DIR]`
 # Strictly read-only health check for profile links, skills, Git identity, tools, and PATH.
 
 doc_ok()   { doc_ok_count=$((doc_ok_count + 1));     print_ok "$1"; }
@@ -29,22 +28,14 @@ _doc_links() {
 _doc_stale() { if (($2 > 0)); then doc_warn "Found $2 stale/dangling $1 link(s) (run dot/bin/dot restow $profile$target_flag)"; fi; }
 
 cmd_doctor() {
-  local explicit_profile=""; TARGET_ARG="$HOME"
-  while [[ $# -gt 0 ]]; do
-    parse_target_opt "$@" || return $?
-    if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
-    case "$1" in
-      help|--help|-h) dot_help doctor; return 0 ;;
-      -*) print_err "Unknown option: $1"; dot_usage doctor >&2; return 2 ;;
-      *)
-        [[ -z "$explicit_profile" ]] || { print_err "Unexpected argument: $1"; dot_usage doctor >&2; return 2; }
-        explicit_profile="$1"; shift ;;
-    esac
-  done
+  local explicit_profile="" packages
+  local target_arg="$HOME" show_help=0
+  parse_options doctor "$@" || return $?
+  if ((show_help)); then dot_help doctor; return 0; fi
   if [[ -n "$explicit_profile" ]]; then set_profile_packages "$explicit_profile" || return $?; fi
 
   local repo_dir="$DOTFILES_DIR" target target_flag alt_target iso_root
-  resolve_target "$TARGET_ARG" || return $?
+  resolve_target "$target_arg" || return $?
   dot_mktemp_dir doctor || return 1
   iso_root="$_DOT_CMD_TMP"
   mkdir "$iso_root/work" || return 1

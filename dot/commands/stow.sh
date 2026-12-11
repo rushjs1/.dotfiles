@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# `dot stow|restow|unstow <profile> [--backup-conflicts] [--dry-run] [--target DIR]`
 # Platform-neutral GNU Stow runner with isolated HOME/CWD and direct 4-root skill links.
 
 _stow_link() {
@@ -23,25 +22,13 @@ cmd_stow() {
   case "${1:-}" in help|--help|-h) dot_help "$action"; return 0 ;; esac
   if [[ $# -lt 1 ]]; then dot_usage "$action" >&2; return 2; fi
 
-  local profile="$1" dry_run=0 backup_conflicts=0; TARGET_ARG="$HOME"; shift
-  while [[ $# -gt 0 ]]; do
-    parse_target_opt "$@" || return $?
-    if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
-    case "$1" in
-      --backup-conflicts)
-        if [[ "$action" != "restow" ]]; then
-          print_err "Unknown option: $1"; dot_usage "$action" >&2; return 2
-        fi
-        backup_conflicts=1; shift ;;
-      --dry-run|-n)   dry_run=1; shift ;;
-      help|--help|-h) dot_help "$action"; return 0 ;;
-      *) print_err "Unknown option: $1"; dot_usage "$action" >&2; return 2 ;;
-    esac
-  done
-
+  local profile="$1" dry_run=0 backup_conflicts=0 packages; shift
+  local target_arg="$HOME" show_help=0
+  parse_options "$action" "$@" || return $?
+  if ((show_help)); then dot_help "$action"; return 0; fi
   set_profile_packages "$profile" || return $?
   local repo_dir="$DOTFILES_DIR" target target_flag alt_target
-  resolve_target "$TARGET_ARG" || return $?
+  resolve_target "$target_arg" || return $?
 
   dot_mktemp_dir stow || return 1
   local cmd_tmp="$_DOT_CMD_TMP" backup_dir="" verified_client=0 installed_ev conflict msg

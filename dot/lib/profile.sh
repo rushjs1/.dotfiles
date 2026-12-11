@@ -37,11 +37,9 @@ installed_profile_conflict() {
   esac
 }
 
-# Resolve profile for host-aware commands (init, update):
-# explicit compatible profile > installed evidence > host OS default.
-# Sets HOST_OS, INSTALLED_EVIDENCE, and RESOLVED_PROFILE.
+# An explicit profile takes precedence over installed links and the host default.
 resolve_host_profile() {
-  local repo_dir="$1" target="$2" target_flag="$3" explicit="${4:-}" installed_name
+  local repo_dir="$1" target="$2" target_flag="$3" explicit="${4:-}" installed installed_name HOST_OS
 
   detect_host_os || return 1
 
@@ -53,28 +51,28 @@ resolve_host_profile() {
     esac
   fi
 
-  INSTALLED_EVIDENCE="$(dot_inspect profile "$repo_dir" "$target")" || return 1
-  if [[ "$INSTALLED_EVIDENCE" == "mixed" ]]; then
+  installed="$(dot_inspect profile "$repo_dir" "$target")" || return 1
+  if [[ "$installed" == "mixed" ]]; then
     print_err "Mixed profile links detected in $target (both client and full/omarchy links exist)."
     print_err "Unstow one profile first (for example: dot/bin/dot unstow client$target_flag) before continuing."
     return 1
   fi
 
   if [[ -n "$explicit" ]]; then
-    installed_name="$(installed_profile_conflict "$explicit" "$INSTALLED_EVIDENCE")"
+    installed_name="$(installed_profile_conflict "$explicit" "$installed")"
     if [[ -n "$installed_name" ]]; then
       print_err "Target $target currently has $installed_name links installed."
       print_err "Run dot/bin/dot unstow $installed_name$target_flag before switching to $explicit."
       return 1
     fi
-    RESOLVED_PROFILE="$explicit"
+    profile="$explicit"
     return 0
   fi
 
-  case "$HOST_OS:$INSTALLED_EVIDENCE" in
-    Darwin:none|Darwin:full)                   RESOLVED_PROFILE="personal" ;;
-    Darwin:client)                             RESOLVED_PROFILE="client" ;;
-    omarchy:none|omarchy:full|omarchy:omarchy) RESOLVED_PROFILE="omarchy" ;;
+  case "$HOST_OS:$installed" in
+    Darwin:none|Darwin:full)                   profile="personal" ;;
+    Darwin:client)                             profile="client" ;;
+    omarchy:none|omarchy:full|omarchy:omarchy) profile="omarchy" ;;
     Darwin:omarchy)
       print_err "Target $target currently has omarchy links installed, which is not supported on macOS."
       print_err "Run dot/bin/dot unstow omarchy$target_flag before running on macOS."

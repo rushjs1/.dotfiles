@@ -1,27 +1,14 @@
 #!/usr/bin/env bash
-# `dot migrate [--apply] [--target DIR] [--from DIR]`
 # One-time migration helper to back up and detach legacy pre-Stow symlinks and
 # materialize a real local ~/.gitconfig.
 
 cmd_migrate() {
   local apply=0 from_arg=""
-  TARGET_ARG="$HOME"
-  while [[ $# -gt 0 ]]; do
-    parse_target_opt "$@" || return $?
-    if ((PARSE_SHIFT > 0)); then shift "$PARSE_SHIFT"; continue; fi
-    case "$1" in
-      help|--help|-h) dot_help migrate; return 0 ;;
-      --apply) apply=1; shift ;;
-      --from)
-        [[ $# -ge 2 ]] || { print_err "Missing directory for --from"; return 2; }
-        from_arg="$2"; shift 2 ;;
-      --from=*) from_arg="${1#--from=}"; shift ;;
-      *) print_err "Unknown option: $1"; dot_usage migrate >&2; return 2 ;;
-    esac
-  done
-
+  local target_arg="$HOME" show_help=0
+  parse_options migrate "$@" || return $?
+  if ((show_help)); then dot_help migrate; return 0; fi
   local repo_dir="$DOTFILES_DIR" target target_flag alt_target from_repo="$DOTFILES_DIR"
-  resolve_target "$TARGET_ARG" || return $?
+  resolve_target "$target_arg" || return $?
   if [[ -d "$from_arg" ]]; then
     phys_dir from_repo "$from_arg" || return 1
   elif [[ -n "$from_arg" ]]; then
