@@ -21,12 +21,12 @@ my %SHARED_CONTAINERS = map { $_ => 1 } (
   '.config', '.local', '.local/share',
   'Library', 'Library/Application Support', 'Library/Application Support/Code',
 );
-my %SKILL_ANCESTORS = map { $_ => 1 } (
-  '.agents', '.agents/skills',
-  '.claude', '.claude/skills',
-  '.gemini', '.gemini/config', '.gemini/config/skills',
-  '.pi', '.pi/agent', '.pi/agent/skills',
-);
+my %SKILL_ANCESTORS;
+for my $root (@SKILL_ROOTS) {
+  for (my $dir = $root; $dir ne '.'; $dir = dirname($dir)) {
+    $SKILL_ANCESTORS{$dir} = 1;
+  }
+}
 
 # Target => old-repo-relative pairs created by main's legacy install.sh.
 my @LEGACY_PAIRS = (
@@ -123,12 +123,11 @@ sub find_bad_ancestor {
   my ($base, $rel) = @_;
   my @segs = grep { $_ ne '' && $_ ne '.' } split m{/}, $rel, -1;
   pop @segs;
-  my ($cur, @pfx) = ($base);
+  my $prefix = "";
   for my $seg (@segs) {
-    push @pfx, $seg;
-    $cur .= "/$seg";
-    return undef unless _lstat_ok($cur);
-    return join('/', @pfx) if -l _ || !-d _;
+    $prefix = length($prefix) ? "$prefix/$seg" : $seg;
+    return undef unless _lstat_ok("$base/$prefix");
+    return $prefix if -l _ || !-d _;
   }
   return undef;
 }
@@ -207,56 +206,40 @@ sub scan_work_env {
   }
 }
 
-sub list_legacy_config_links {
-  my ($target, $from) = @_;
-  my (%seen, @out);
-  my $emit = sub { push @out, $_[0] unless $seen{$_[0]}++ };
-  for my $pair (@LEGACY_PAIRS) {
-    my ($rel) = @$pair;
-    if (defined(my $bad = find_bad_ancestor($target, $rel))) {
-      $emit->($bad) if -l "$target/$bad" && is_legacy_config_link($target, $bad, $from);
-    } elsif (_lstat_ok("$target/$rel") && -l _ && is_legacy_config_link($target, $rel, $from)) {
-      $emit->($rel);
-    }
-  }
-  scan_work_env($target, $from, $emit);
-  return @out;
-}
-
-sub scan_migrate {
-  my ($target, $from) = @_;
-  my (%seen, @matches, @conflicts);
+# Migration also reports conflicts and detaches direct skill links. Those same
+# links are normal on a stowed home and must never block init or update.
+sub legacy_links {
+  my ($target, $from, $conflicts) = @_;
+  my (%seen, @matches);
   my $emit = sub { push @matches, $_[0] unless $seen{$_[0]}++ };
   for my $pair (@LEGACY_PAIRS) {
-    my ($rel, $old) = @$pair;
+    my ($rel) = @$pair;
     my $full = "$target/$rel";
     if (defined(my $bad = find_bad_ancestor($target, $rel))) {
-      if (-l "$target/$bad" && link_points_to("$target/$bad", "$from/work-env/home/$bad", 0)) {
+      if (is_legacy_config_link($target, $bad, $from)) {
         $emit->($bad);
-      } else {
-        push @conflicts, "parent symlink or non-directory: $bad (blocks $rel)";
+      } elsif ($conflicts) {
+        push @$conflicts, "parent symlink or non-directory: $bad (blocks $rel)";
       }
-    } elsif (!_lstat_ok($full)) {
-      next;
-    } elsif (-l _) {
-      if (link_points_to($full, "$from/$old", 0) || link_points_to($full, "$from/work-env/home/$rel", 0)) {
-        $emit->($rel);
-      } else {
-        push @conflicts, "foreign symlink: $rel -> " . readlink($full);
+    } elsif (_lstat_ok($full)) {
+      if (-l _) {
+        if (is_legacy_config_link($target, $rel, $from)) { $emit->($rel); }
+        elsif ($conflicts) { push @$conflicts, "foreign symlink: $rel -> " . readlink($full); }
+      } elsif ($conflicts && !($rel eq '.config/nvim' && -d _) && $rel ne '.gitconfig') {
+        push @$conflicts, "regular file: $rel";
       }
-    } else {
-      next if ($rel eq '.config/nvim' && -d _) || $rel eq '.gitconfig';
-      push @conflicts, "regular file: $rel";
     }
   }
-  for my $root (@SKILL_ROOTS) {
-    next unless is_real_dir_path($target, $root);
-    walk_symlinks($target, $root, 1, sub {
-      $emit->($_[0]) if link_points_to($_[1], "$from/skills/" . basename($_[0]), 0);
-    }, 1);
+  if ($conflicts) {
+    for my $root (@SKILL_ROOTS) {
+      next unless is_real_dir_path($target, $root);
+      walk_symlinks($target, $root, 1, sub {
+        $emit->($_[0]) if link_points_to($_[1], "$from/skills/" . basename($_[0]), 0);
+      }, 1);
+    }
   }
   scan_work_env($target, $from, $emit);
-  return (\@matches, \@conflicts);
+  return @matches;
 }
 
 # --- Batched package, skill, and preflight inventory ---
@@ -346,29 +329,12 @@ sub is_verified_client_home {
   return ($prof eq 'client' && !$incomplete) ? 1 : 0;
 }
 
-sub parse_skill_rel {
+sub skill_name {
   my ($rel) = @_;
   for my $root (@SKILL_ROOTS) {
-    next unless index($rel, "$root/") == 0;
-    my $name = substr($rel, length($root) + 1);
-    return ($root, $name) if length($name) && index($name, '/') < 0;
+    return $1 if $rel =~ m{\A\Q$root\E/([^/]+)\z};
   }
-  return ();
-}
-
-sub is_owned_skill_link {
-  my ($repo, $target, $rel) = @_;
-  my ($root, $name) = parse_skill_rel($rel);
-  return 0 unless defined $name;
-  return link_points_to("$target/$rel", "$repo/skills/$name", 0) ? 1 : 0;
-}
-
-sub is_selected_skill_path {
-  my ($repo, $profile, $rel) = @_;
-  my ($root, $name) = parse_skill_rel($rel);
-  return 0 unless defined $name;
-  my %sel = map { $_ => 1 } selected_skills($repo, $profile);
-  return $sel{$name} ? 1 : 0;
+  return undef;
 }
 
 sub is_stale {
@@ -380,10 +346,10 @@ sub is_stale {
 }
 
 sub classify_link {
-  my ($repo, $target, $rel, $kind, $check_other, $pkg_set) = @_;
+  my ($repo, $target, $rel, $kind, $pkg_set) = @_;
   return ['legacy', $rel, readlink("$target/$rel")] if is_legacy_config_link($target, $rel, $repo);
-  if ($check_other && defined(my $op = owner_pkg($repo, $target, $rel))) {
-    return ['other_profile', $rel, $op] unless defined($pkg_set) && $pkg_set->{$op};
+  if ($pkg_set && defined(my $op = owner_pkg($repo, $target, $rel))) {
+    return ['other_profile', $rel, $op] unless $pkg_set->{$op};
   }
   return [$kind, $rel, readlink("$target/$rel")];
 }
@@ -407,7 +373,7 @@ sub collect_inventory {
         my $sym_kind  = $SHARED_CONTAINERS{$bad} ? 'shared_parent_symlink' : 'parent_symlink';
         my $file_kind = $SHARED_CONTAINERS{$bad} ? 'shared_parent_file'    : 'parent_file';
         if (-l "$target/$bad") {
-          push @blockers, classify_link($repo, $target, $bad, $sym_kind, 1, \%pkg_set);
+          push @blockers, classify_link($repo, $target, $bad, $sym_kind, \%pkg_set);
         } elsif (-f "$target/$bad") {
           push @blockers, [$file_kind, $bad, 'not a directory'];
         } else {
@@ -420,7 +386,7 @@ sub collect_inventory {
       elsif (-l _) {
         if (is_stow_canonical_link($repo, $target, $pkg, $rel)) { $lnk_cfg++; }
         elsif (!($allow_dangling && is_stale($repo, $target, $rel, \%pkg_set))) {
-          push @blockers, classify_link($repo, $target, $rel, 'conflict_symlink', 1, \%pkg_set);
+          push @blockers, classify_link($repo, $target, $rel, 'conflict_symlink', \%pkg_set);
         }
       } elsif (-d _) { push @blockers, ['conflict_dir',     $rel, 'existing directory']; }
       elsif (-f _)   { push @blockers, ['conflict_file',    $rel, 'existing file']; }
@@ -432,7 +398,7 @@ sub collect_inventory {
     my $bad = find_bad_ancestor($target, "$root/placeholder");
     if (defined $bad && !$anc_seen{$bad}++) {
       push @blockers, -l "$target/$bad"
-        ? classify_link($repo, $target, $bad, 'skill_parent_symlink', 0)
+        ? classify_link($repo, $target, $bad, 'skill_parent_symlink')
         : ['skill_parent_file', $bad, 'not a directory'];
     }
     for my $name (@skills) {
@@ -443,7 +409,7 @@ sub collect_inventory {
       if (!_lstat_ok($dest)) { push @miss_sk, "$root/$name"; }
       elsif (-l _) {
         if (link_points_to($dest, $exp, 0)) { $lnk_sk++ if -e $dest; }
-        else { push @blockers, classify_link($repo, $target, "$root/$name", 'conflict_symlink', 0); }
+        else { push @blockers, classify_link($repo, $target, "$root/$name", 'conflict_symlink'); }
       } elsif (-d _) { push @blockers, ['conflict_skill_dir', "$root/$name", 'existing skill directory']; }
       elsif (-f _)   { push @blockers, ['conflict_file',      "$root/$name", 'existing file']; }
       else           { push @blockers, ['conflict_special',   "$root/$name", 'special file']; }
@@ -461,9 +427,7 @@ sub _skill_link_is_stale {
 sub owned_skills {
   my ($repo, $target, $profile, $only_stale, $verified_client) = @_;
   my %sel = map { $_ => 1 } selected_skills($repo, $profile);
-  my $is_client_home = $profile eq 'client'
-    ? (defined($verified_client) ? ($verified_client ? 1 : 0) : is_verified_client_home($repo, $target))
-    : 0;
+  my $is_client_home = $profile eq 'client' && ($verified_client // is_verified_client_home($repo, $target));
   my @out;
   for my $root (@SKILL_ROOTS) {
     next unless is_real_dir_path($target, $root);
@@ -501,7 +465,7 @@ elsif ($cmd eq 'same-path')        { my ($a, $b) = (abs_path($ARGV[0]), abs_path
 elsif ($cmd eq 'is-legacy-config') { print(is_legacy_config_link($ARGV[1], $ARGV[2], $ARGV[0]) ? "1\n" : "0\n"); }
 elsif ($cmd eq 'profile')          { print((detect_profile_detail($ARGV[0], $ARGV[1]))[0], "\n"); }
 elsif ($cmd eq 'verified-client')  { print(is_verified_client_home($ARGV[0], $ARGV[1]) ? "1\n" : "0\n"); }
-elsif ($cmd eq 'legacy-config')    { print "$_\0" for list_legacy_config_links($ARGV[1], $ARGV[0]); }
+elsif ($cmd eq 'legacy-config')    { print "$_\0" for legacy_links($ARGV[1], $ARGV[0]); }
 elsif ($cmd eq 'missing-skills')   { print "$_->[0]\0$_->[1]\0$_->[2]\0" for missing_skill_links(@ARGV); }
 elsif ($cmd eq 'remove-owned') {
   my ($repo, $target, $profile, $kind, $only_stale, $dry_run, $verified_client) = @ARGV;
@@ -539,7 +503,7 @@ elsif ($cmd eq 'remove-owned') {
   my $sc = grep { is_stale($repo, $target, $_, \%pkg_set) } managed_symlinks($repo, $target);
   my $ss = scalar owned_skills($repo, $target, $profile, 1);
   my %brels = map { $_->[1] => 1 } @$blockers;
-  my @leg = grep { $_ ne '.gitconfig' && !$brels{$_} } list_legacy_config_links($target, $repo);
+  my @leg = grep { $_ ne '.gitconfig' && !$brels{$_} } legacy_links($target, $repo);
   my $gi = "$target/.config/dotfiles/git.inc";
   my $gi_ok = (-l $gi && link_points_to($gi, "$repo/home/common/.config/dotfiles/git.inc", 1) && -r $gi) ? 1 : 0;
 
@@ -551,22 +515,25 @@ elsif ($cmd eq 'remove-owned') {
   print "L\0" . scalar(@leg) . "\0" . ($leg[0] // '') . "\0";
   print "GI\0$gi_ok\0";
 } elsif ($cmd eq 'migrate-scan') {
-  my ($matches, $conflicts) = scan_migrate($ARGV[1], $ARGV[2]);
-  print "M\0$_\0" for @$matches;
-  print "C\0$_\0" for @$conflicts;
+  my @conflicts;
+  print "M\0$_\0" for legacy_links($ARGV[1], $ARGV[2], \@conflicts);
+  print "C\0$_\0" for @conflicts;
 } elsif ($cmd eq 'check-backup-item') {
   my ($repo, $target, $profile, $kind, $rel) = @ARGV;
   my %pkg_set = map { $_ => 1 } profile_pkgs($profile);
   my $op = owner_pkg($repo, $target, $rel);
+  my $skill = skill_name($rel);
   my $is_owned_cfg = defined($op) && (!$pkg_set{$op} || is_stow_canonical_link($repo, $target, $op, $rel));
   if ($SHARED_CONTAINERS{$rel} || $SKILL_ANCESTORS{$rel}) { print "disallowed_kind\n"; }
   elsif (defined(find_bad_ancestor($target, $rel)))       { print "bad_ancestor\n"; }
   elsif (!_lstat_ok("$target/$rel"))                      { print "missing\n"; }
   elsif ($is_owned_cfg)                                   { print "owned_link\n"; }
   elsif (is_legacy_config_link($target, $rel, $repo))     { print "legacy_link\n"; }
-  elsif (is_owned_skill_link($repo, $target, $rel))       { print "owned_link\n"; }
-  elsif ($kind eq 'conflict_skill_dir') {
-    print(is_selected_skill_path($repo, $profile, $rel) && -d "$target/$rel" && !-l "$target/$rel"
+  elsif (defined $skill && link_points_to("$target/$rel", "$repo/skills/$skill", 0)) {
+    print "owned_link\n";
+  } elsif ($kind eq 'conflict_skill_dir') {
+    my $selected = defined $skill && grep { $_ eq $skill } selected_skills($repo, $profile);
+    print($selected && -d "$target/$rel" && !-l "$target/$rel"
       ? "ok\n" : "type_changed\n");
   } elsif (-d "$target/$rel" && !-l "$target/$rel") {
     print "real_dir\n";
