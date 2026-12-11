@@ -74,7 +74,7 @@ cmd_stow() {
     if [[ "$action" == "restow" ]]; then allow_dangling=1; fi
     dot_inspect preflight "$repo_dir" "$target" "$profile" "$allow_dangling" >"$cmd_tmp/preflight" || return 1
     if [[ -s "$cmd_tmp/preflight" ]]; then
-      load_preflight_blockers "$cmd_tmp/preflight" "$cmd_tmp/backup-plan"
+      load_preflight_blockers "$cmd_tmp/preflight"
       if ((backup_conflicts)); then
         if [[ ${#hard_msgs[@]} -gt 0 ]]; then
           for msg in "${hard_msgs[@]}"; do print_err "$msg"; done
@@ -118,8 +118,7 @@ cmd_stow() {
   fi
 
   if [[ ${#backup_rels[@]} -gt 0 ]]; then
-    backup_conflict_paths "$repo_dir" "$target" "$profile" restow-conflicts "$cmd_tmp/backup-plan" "${#backup_rels[@]}" || return 1
-    backup_dir="$LAST_BACKUP_DIR"
+    backup_conflict_paths "$repo_dir" "$target" "$profile" restow-conflicts || return 1
   fi
   dot_inspect remove-owned "$repo_dir" "$target" "$profile" cfg 1 0 "$verified_client" || return $?
   dot_inspect remove-owned "$repo_dir" "$target" "$profile" skills 1 0 "$verified_client" || return $?

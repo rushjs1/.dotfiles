@@ -77,27 +77,18 @@ refuse_legacy_links() {
   ((found == 0))
 }
 
-is_backupable_blocker_kind() {
-  case "$1" in
-    conflict_file|conflict_symlink|conflict_skill_dir|parent_file|parent_symlink) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
 load_preflight_blockers() {
-  local preflight="$1" plan="$2" kind rel detail msg
+  local kind rel detail msg
   all_msgs=(); hard_kinds=(); hard_msgs=(); backup_kinds=(); backup_rels=()
-  : >"$plan"
   while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' detail; do
     msg="$(format_preflight_blocker "$kind" "$rel" "$detail")"
     all_msgs+=("$msg")
-    if is_backupable_blocker_kind "$kind"; then
-      backup_kinds+=("$kind"); backup_rels+=("$rel")
-      printf '%s\0%s\0' "$kind" "$rel" >>"$plan"
-    else
-      hard_kinds+=("$kind"); hard_msgs+=("$msg")
-    fi
-  done <"$preflight"
+    case "$kind" in
+      conflict_file|conflict_symlink|conflict_skill_dir|parent_file|parent_symlink)
+        backup_kinds+=("$kind"); backup_rels+=("$rel") ;;
+      *) hard_kinds+=("$kind"); hard_msgs+=("$msg") ;;
+    esac
+  done <"$1"
 }
 
 print_backup_plan() {
@@ -129,17 +120,16 @@ make_backup_dir() {
   printf -v "$1" '%s' "$_bd"
 }
 
-# Back up authorized conflicting paths from a NUL-delimited (kind, rel) plan file.
-# Sets LAST_BACKUP_DIR whenever a backup directory is created.
+# Preview and apply use the same ordered plan. Recheck each path before moving it.
 backup_conflict_paths() {
-  local repo_dir="$1" target="$2" profile="$3" prefix="$4" plan_file="$5" count="$6"
-  local backup_dir moved=0 kind rel status_item reason dst
-  LAST_BACKUP_DIR=""
+  local repo_dir="$1" target="$2" profile="$3" prefix="$4"
+  local i moved=0 kind rel status_item reason dst
   make_backup_dir backup_dir "$target" "$prefix" || return 1
-  LAST_BACKUP_DIR="$backup_dir"
-  print_step "Backing up $count conflicting path(s) to $backup_dir"
+  print_step "Backing up ${#backup_rels[@]} conflicting path(s) to $backup_dir"
 
-  while IFS= read -r -d '' kind && IFS= read -r -d '' rel; do
+  for ((i = 0; i < ${#backup_rels[@]}; i++)); do
+    kind="${backup_kinds[i]}"
+    rel="${backup_rels[i]}"
     status_item="$(dot_inspect check-backup-item "$repo_dir" "$target" "$profile" "$kind" "$rel")" || return 1
     dst="$backup_dir/$rel"
     case "$status_item" in
@@ -162,7 +152,7 @@ backup_conflict_paths() {
     fi
     moved=$((moved + 1))
     printf '  BACKED UP: %s -> %s\n' "$rel" "$dst"
-  done <"$plan_file"
+  done
 }
 
 format_preflight_blocker() {

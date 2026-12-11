@@ -415,7 +415,7 @@ sub collect_inventory {
         }
         next;
       }
-      my ($dest, $exp) = ("$target/$rel", "$repo/home/$pkg/$rel");
+      my $dest = "$target/$rel";
       if (!_lstat_ok($dest)) { push @miss_cfg, $rel; }
       elsif (-l _) {
         if (is_stow_canonical_link($repo, $target, $pkg, $rel)) { $lnk_cfg++; }

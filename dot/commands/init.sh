@@ -39,7 +39,7 @@ cmd_init() {
 
   local all_msgs hard_kinds hard_msgs backup_kinds backup_rels idx msg fatal_msgs=() other_msgs=() manual_msgs=() legacy=0
   dot_inspect preflight "$repo_dir" "$target" "$profile" 1 >"$cmd_tmp/preflight" || return 1
-  load_preflight_blockers "$cmd_tmp/preflight" "$cmd_tmp/backup-plan"
+  load_preflight_blockers "$cmd_tmp/preflight"
   for ((idx = 0; idx < ${#hard_kinds[@]}; idx++)); do
     case "${hard_kinds[$idx]}" in
       fatal_*)       fatal_msgs+=("${hard_msgs[$idx]}") ;;
@@ -66,9 +66,7 @@ cmd_init() {
         printf '  %s (%s)\n' "$target/${backup_rels[$idx]}" "${backup_kinds[$idx]}" >&2
       done
       if ((dry_run == 0)) && [[ -t 0 && -t 1 ]]; then
-        if confirm "Back up these ${#backup_rels[@]} path(s) to $target/.dotfiles-backups/ and continue?"; then
-          backup_conflicts=1
-        else
+        if ! confirm "Back up these ${#backup_rels[@]} path(s) to $target/.dotfiles-backups/ and continue?"; then
           print_err "Aborted; no files were changed."; return 1
         fi
       else
@@ -95,8 +93,7 @@ cmd_init() {
   # 3. Back up conflicting files, foreign symlinks, and real skill directories safely.
   local backup_dir=""
   if ((dry_run == 0)) && [[ ${#backup_rels[@]} -gt 0 ]]; then
-    backup_conflict_paths "$repo_dir" "$target" "$profile" init-conflicts "$cmd_tmp/backup-plan" "${#backup_rels[@]}" || return 1
-    backup_dir="$LAST_BACKUP_DIR"
+    backup_conflict_paths "$repo_dir" "$target" "$profile" init-conflicts || return 1
   fi
 
   # 4. Link configs and agent skills.

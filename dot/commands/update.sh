@@ -140,7 +140,7 @@ cmd_update() {
   dot_inspect legacy-config "$repo_dir" "$target" >"$cmd_tmp/legacy" || return 1
   dot_inspect preflight "$repo_dir" "$target" "$profile" 1 >"$cmd_tmp/preflight" || return 1
   while IFS= read -r -d '' rel; do legacy_links+=("$rel"); done <"$cmd_tmp/legacy"
-  load_preflight_blockers "$cmd_tmp/preflight" "$cmd_tmp/backup-plan"
+  load_preflight_blockers "$cmd_tmp/preflight"
 
   if [[ ${#legacy_links[@]} -gt 0 || ${#all_msgs[@]} -gt 0 ]]; then
     if ((head_advanced)); then print_err "Checkout advanced to ${new_head:0:7}, but conflicts block updating $target (target was left untouched):"
