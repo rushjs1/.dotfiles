@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# `dot export DIR`
-# Rebuilds the standalone client repository (`dotfiles-minimal`) from the client profile.
 
 # _export_git_common_dir VAR REPO: set VAR to the physical Git common directory of REPO.
 _export_git_common_dir() {

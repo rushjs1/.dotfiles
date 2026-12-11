@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Idempotent new-machine bootstrap: preflight, safe conflict backups, packages, links, runtime, and local Git setup.
 
 cmd_init() {
   local explicit_profile="" backup_conflicts=0 skip_packages=0 skip_git=0 with_valet=0 dry_run=0
@@ -60,10 +59,8 @@ cmd_init() {
     if ((dry_run)); then print_backup_plan "$target" init-conflicts; fi
   fi
 
-  # 1. Platform packages.
   run_platform_packages init "$profile" "$repo_dir" "$target" "$alt_target" "$skip_packages" "$dry_run" || return $?
 
-  # 2. Verify GNU Stow before moving any backups.
   if ! command -v stow >/dev/null 2>&1; then
     if ((dry_run && skip_packages == 0 && alt_target == 0)); then
       print_plan "GNU Stow is not installed yet (would be installed in package step); showing prospective links"
@@ -77,7 +74,6 @@ cmd_init() {
     backup_conflict_paths "$repo_dir" "$target" "$profile" init-conflicts || return 1
   fi
 
-  # 4. Link configs and agent skills.
   if ((dry_run)); then
     if [[ ${#backup_rels[@]} -gt 0 ]] || ! command -v stow >/dev/null 2>&1; then
       dot_inspect prospective "$repo_dir" "$target" "$profile" || return 1
@@ -98,7 +94,6 @@ cmd_init() {
     print_err "Some Homebrew packages did not install. Settings are linked; fix the errors above and rerun."; return 1
   fi
 
-  # 5. Platform post-link steps.
   if ((alt_target == 0)); then
     if [[ "$profile" == "omarchy" ]]; then
       refresh_omarchy_fonts "$target"
@@ -134,7 +129,6 @@ cmd_init() {
     fi
   fi
 
-  # 6. Local Git identity setup.
   if ((skip_git)); then print_skip "Skipping local Git identity check (--skip-git)"
   else setup_local_git_identity "$repo_dir" "$target"; fi
   print_ok "Completed"

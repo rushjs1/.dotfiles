@@ -53,12 +53,16 @@ _dot_help_overview() {
   printf '\nRun '\''dot <command> --help'\'' or '\''dot help <command>'\'' for every flag, rule, and example.\n'
 }
 
-_dot_help_init() {
-  _h_banner "dot init" "Idempotent new-machine bootstrap (preflight, backups, packages, links, Git)"
-  _h_usage init
+_h_profile_options() {
+  _h_usage "$1"
   _h_sec "ARGUMENTS"
   _h_row "[profile]" "Optional: personal, omarchy, or client (auto-detected if omitted)"
   _h_sec "OPTIONS"
+}
+
+_dot_help_init() {
+  _h_banner "dot init" "Idempotent new-machine bootstrap (preflight, backups, packages, links, Git)"
+  _h_profile_options init
   _h_row "--backup-conflicts"         "Back up conflicting files, foreign symlinks, and skill copies to init-conflicts-*"
   _h_row "--skip-packages"            "Skip Homebrew/Omarchy package installation"
   _h_row "--skip-git"                 "Skip interactive local ~/.gitconfig identity setup"
@@ -83,10 +87,7 @@ _dot_help_init() {
 
 _dot_help_update() {
   _h_banner "dot update" "Fast-forward pull, package refresh, link restow, and post-update doctor"
-  _h_usage update
-  _h_sec "ARGUMENTS"
-  _h_row "[profile]" "Optional: personal, omarchy, or client (auto-detected if omitted)"
-  _h_sec "OPTIONS"
+  _h_profile_options update
   _h_row "--skip-pull"                "Skip git fetch/merge and refresh from the local checkout (works if dirty)"
   _h_row "--skip-packages"            "Skip Homebrew/Omarchy package refresh"
   _h_row "--dry-run, -n"              "Preview pull (local refs, no fetch), ignored-file checks, packages, and restow"
@@ -106,10 +107,7 @@ _dot_help_update() {
 
 _dot_help_doctor() {
   _h_banner "dot doctor" "Strictly read-only health check for links, skills, Git identity, tools, and PATH"
-  _h_usage doctor
-  _h_sec "ARGUMENTS"
-  _h_row "[profile]" "Optional: personal, omarchy, or client (auto-detected if omitted)"
-  _h_sec "OPTIONS"
+  _h_profile_options doctor
   _h_row "--target DIR, --target=DIR" "Inspect an existing DIR instead of \$HOME"
   _h_row "-h, --help, help"           "Show this command guide"
   _h_sec "WHAT IT CHECKS & EXIT CODES"

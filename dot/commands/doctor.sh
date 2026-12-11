@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Strictly read-only health check for profile links, skills, Git identity, tools, and PATH.
 
 doc_ok()   { doc_ok_count=$((doc_ok_count + 1));     print_ok "$1"; }
 doc_warn() { doc_warn_count=$((doc_warn_count + 1)); print_warn "$1"; }
@@ -34,12 +33,12 @@ cmd_doctor() {
   if ((show_help)); then dot_help doctor; return 0; fi
   if [[ -n "$explicit_profile" ]]; then set_profile_packages "$explicit_profile" || return $?; fi
 
-  local repo_dir="$DOTFILES_DIR" target target_flag alt_target iso_root
+  local repo_dir="$DOTFILES_DIR" target target_flag alt_target
   resolve_target "$target_arg" || return $?
   dot_mktemp_dir doctor || return 1
-  iso_root="$_DOT_CMD_TMP"
+  local iso_root="$_DOT_CMD_TMP"
   mkdir "$iso_root/work" || return 1
-  doc_ok_count=0; doc_warn_count=0; doc_fail_count=0
+  local doc_ok_count=0 doc_warn_count=0 doc_fail_count=0 HOST_OS
 
   local host_os installed profile conflict
   if detect_host_os 2>/dev/null; then host_os="$HOST_OS"; else host_os="$(uname -s)"; fi
@@ -51,7 +50,6 @@ cmd_doctor() {
 
   print_header "dot doctor ($profile) -> $target"
 
-  # 1. Profile and platform consistency.
   if [[ "$installed" == "mixed" ]]; then
     doc_fail "Mixed profile links detected (both client and full/omarchy links exist). Run dot/bin/dot unstow client$target_flag first."
   elif [[ -n "$explicit_profile" ]]; then
@@ -70,29 +68,26 @@ cmd_doctor() {
     *) doc_warn "Profile $profile is intended for a different OS (host is $host_os)" ;;
   esac
 
-  # 2. Single-pass batched config, skill, and legacy inventory.
   dot_inspect doctor "$repo_dir" "$target" "$profile" >"$iso_root/inv" || return 1
-  local tag a b c d e f git_inc_ok=0
-  while IFS= read -r -d '' tag; do
+  local tag kind rel detail linked total missing first roots skills count git_inc_ok=0
+  while read_fields tag; do
     case "$tag" in
-      B)  IFS= read -r -d '' a && IFS= read -r -d '' b && IFS= read -r -d '' c
-          doc_fail "$(format_preflight_blocker "$a" "$b" "$c")" ;;
-      C)  IFS= read -r -d '' a && IFS= read -r -d '' b && IFS= read -r -d '' c && IFS= read -r -d '' d
-          _doc_links config "$a" "$b" "$c" "$d" "Config links: $a/$b linked" ;;
-      SC) IFS= read -r -d '' a; _doc_stale "managed config" "$a" ;;
-      S)  IFS= read -r -d '' a && IFS= read -r -d '' b && IFS= read -r -d '' c && IFS= read -r -d '' d && IFS= read -r -d '' e && IFS= read -r -d '' f
-          _doc_links "agent skill" "$a" "$b" "$c" "$d" "Agent skills: $a/$b linked across $e roots ($f skills)" ;;
-      SS) IFS= read -r -d '' a; _doc_stale "agent skill" "$a" ;;
-      L)  IFS= read -r -d '' a && IFS= read -r -d '' b
-          if ((a > 0)); then doc_warn "Found $a leftover legacy symlink(s) such as $b (run dot/bin/dot migrate --apply$target_flag)"; fi ;;
-      GI) IFS= read -r -d '' git_inc_ok ;;
+      B) read_fields kind rel detail
+         doc_fail "$(format_preflight_blocker "$kind" "$rel" "$detail")" ;;
+      C) read_fields linked total missing first
+         _doc_links config "$linked" "$total" "$missing" "$first" "Config links: $linked/$total linked" ;;
+      S) read_fields linked total missing first roots skills
+         _doc_links "agent skill" "$linked" "$total" "$missing" "$first" "Agent skills: $linked/$total linked across $roots roots ($skills skills)" ;;
+      SC) read_fields count; _doc_stale "managed config" "$count" ;;
+      SS) read_fields count; _doc_stale "agent skill" "$count" ;;
+      L) read_fields count first
+         if ((count > 0)); then doc_warn "Found $count leftover legacy symlink(s) such as $first (run dot/bin/dot migrate --apply$target_flag)"; fi ;;
+      GI) read_fields git_inc_ok ;;
     esac
   done < "$iso_root/inv"
 
-  # 3. Target-scoped Git configuration and identity.
   check_target_git_health "$repo_dir" "$target" "$target_flag" "$iso_root" "$git_inc_ok" || return $?
 
-  # 4. Required/recommended tools and Graphviz PATH check.
   local t found_dot
   for t in stow git zsh nvim; do _doc_check_tool req "$t"; done
   for t in rg fzf tree-sitter gh lazygit; do _doc_check_tool opt "$t"; done

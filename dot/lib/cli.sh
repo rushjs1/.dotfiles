@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Shared CLI helpers: physical paths, target flags, temp-dir ownership, conflict
-# backups, inspector calls, fresh subcommand exec, and usage.
 
 # phys_dir VAR DIR: set VAR to the physical path of DIR (the x guard keeps trailing newlines).
 phys_dir() {
   local _pd
   [[ -n "${2:-}" && -d "$2" ]] || return 1
-  _pd="$(CDPATH= cd -- "$2" && pwd -P && printf x)" || return 1
+  _pd="$(CDPATH='' cd -- "$2" && pwd -P && printf x)" || return 1
   printf -v "$1" '%s' "${_pd%$'\nx'}"
 }
 
@@ -86,23 +84,29 @@ dot_mktemp_dir() {
 
 dot_inspect() { perl -- "$DOT_ROOT/lib/inspect.pl" "$@"; }
 
+# NUL fields preserve literal whitespace and newlines in paths.
+read_fields() {
+  local field
+  for field in "$@"; do IFS= read -r -d '' "$field" || return 1; done
+}
+
 run_sub_dot() { "${BASH:-bash}" "$DOT_ROOT/bin/dot" "$@"; }
 
 refuse_legacy_links() {
-  local repo_dir="$1" target="$2" out="$3" rel found=0
+  local repo_dir="$1" target="$2" out="$3" rel
   dot_inspect legacy-config "$repo_dir" "$target" >"$out" || return 2
-  while IFS= read -r -d '' rel; do
-    ((found)) || print_err "Legacy dotfiles symlinks detected in $target:"
-    found=1
+  [[ -s "$out" ]] || return 0
+  print_err "Legacy dotfiles symlinks detected in $target:"
+  while read_fields rel; do
     printf '  %s -> %s\n' "$rel" "$(readlink "$target/$rel")" >&2
   done <"$out"
-  ((found == 0))
+  return 1
 }
 
 load_preflight_blockers() {
   local kind rel detail msg
   all_msgs=(); hard_kinds=(); hard_msgs=(); backup_kinds=(); backup_rels=()
-  while IFS= read -r -d '' kind && IFS= read -r -d '' rel && IFS= read -r -d '' detail; do
+  while read_fields kind rel detail; do
     msg="$(format_preflight_blocker "$kind" "$rel" "$detail")"
     all_msgs+=("$msg")
     case "$kind" in

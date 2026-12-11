@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Safe fast-forward pull, post-pull preflight, package refresh, restow, and post-update doctor.
 
 _check_ignored_incoming_collisions() {
   local repo_dir="$1" upstream="$2" work_tmp="$3"
@@ -47,8 +46,7 @@ cmd_update() {
   dot_mktemp_dir update || return 1
   local cmd_tmp="$_DOT_CMD_TMP"
 
-  # 1. Fast-forward pull with strict dirty, deleted-branch, and ignored-collision guards.
-  local head_advanced=0 new_head=""
+  local new_head=""
   if ((skip_pull)); then
     print_skip "Skipping git pull (--skip-pull)"
   elif ! command -v git >/dev/null 2>&1; then
@@ -106,13 +104,13 @@ cmd_update() {
       fi
 
       if git -C "$repo_dir" merge-base --is-ancestor "$merge_target" HEAD 2>/dev/null; then
-        new_head="$old_head"; print_ok "Checkout already up to date (${new_head:0:7})"
+        print_ok "Checkout already up to date (${old_head:0:7})"
       elif git -C "$repo_dir" merge-base --is-ancestor HEAD "$merge_target" 2>/dev/null; then
         _check_ignored_incoming_collisions "$repo_dir" "$merge_target" "$cmd_tmp" || return 1
         if ! git -C "$repo_dir" merge --no-overwrite-ignore --ff-only "$merge_target"; then
           print_err "git merge --ff-only failed. Resolve Git state or rerun with --skip-pull."; return 1
         fi
-        new_head="$(git -C "$repo_dir" rev-parse HEAD)"; head_advanced=1
+        new_head="$(git -C "$repo_dir" rev-parse HEAD)"
         print_ok "Updated checkout: ${old_head:0:7} -> ${new_head:0:7}"
       else
         print_err "Branch has diverged from $upstream_ref (cannot fast-forward). Resolve Git state or rerun with --skip-pull."; return 1
@@ -120,28 +118,26 @@ cmd_update() {
     fi
   fi
 
-  # 2. Repeat preflight AFTER pull and BEFORE packages or restow.
-  local legacy_links=() all_msgs=() hard_kinds=() hard_msgs=() backup_kinds=() backup_rels=() rel msg
+  # A fast-forward can introduce conflicts that did not exist before the fetch.
+  local all_msgs hard_kinds hard_msgs backup_kinds backup_rels rel msg
   dot_inspect legacy-config "$repo_dir" "$target" >"$cmd_tmp/legacy" || return 1
   dot_inspect preflight "$repo_dir" "$target" "$profile" 1 >"$cmd_tmp/preflight" || return 1
-  while IFS= read -r -d '' rel; do legacy_links+=("$rel"); done <"$cmd_tmp/legacy"
   load_preflight_blockers "$cmd_tmp/preflight"
 
-  if [[ ${#legacy_links[@]} -gt 0 || ${#all_msgs[@]} -gt 0 ]]; then
-    if ((head_advanced)); then print_err "Checkout advanced to ${new_head:0:7}, but conflicts block updating $target (target was left untouched):"
+  if [[ -s "$cmd_tmp/legacy" || ${#all_msgs[@]} -gt 0 ]]; then
+    if [[ -n "$new_head" ]]; then print_err "Checkout advanced to ${new_head:0:7}, but conflicts block updating $target (target was left untouched):"
     else print_err "Conflicts block updating $target (target was left untouched):"; fi
-    for rel in "${legacy_links[@]+"${legacy_links[@]}"}"; do
+    while read_fields rel; do
       printf '  Legacy symlink: %s -> %s\n' "$rel" "$(readlink "$target/$rel")" >&2
-    done
+    done <"$cmd_tmp/legacy"
     for msg in "${all_msgs[@]+"${all_msgs[@]}"}"; do printf '  %s\n' "$msg" >&2; done
-    if [[ ${#legacy_links[@]} -gt 0 ]]; then print_err "Run dot/bin/dot migrate --apply$target_flag, then rerun dot/bin/dot update."
+    if [[ -s "$cmd_tmp/legacy" ]]; then print_err "Run dot/bin/dot migrate --apply$target_flag, then rerun dot/bin/dot update."
     elif [[ ${#hard_msgs[@]} -eq 0 ]];    then print_err "Move conflicting paths aside or run: dot/bin/dot restow $profile --backup-conflicts$target_flag (then rerun dot/bin/dot update)"
     else                                       print_err "Resolve the conflicts above, then rerun dot/bin/dot update."; fi
     if ((dry_run == 0)); then printf '\n'; run_sub_dot doctor "$profile" --target "$target" || true; fi
     return 1
   fi
 
-  # 3. Refresh packages and verify Stow prerequisite.
   run_platform_packages update "$profile" "$repo_dir" "$target" "$alt_target" "$skip_packages" "$dry_run" || return $?
   if ! command -v stow >/dev/null 2>&1; then
     if ((dry_run && skip_packages == 0 && alt_target == 0)); then
@@ -152,7 +148,7 @@ cmd_update() {
     print_err "GNU Stow is required (unmet prerequisite). Install stow and rerun."; return 1
   fi
 
-  # 4. Restow configs/skills and run post-update doctor (each in a fresh Bash process).
+  # Start fresh Bash processes so restow and doctor see the updated checkout.
   if ((dry_run)); then
     run_sub_dot restow "$profile" --dry-run --target "$target" || return 1
     print_ok "Dry run complete (no files changed)"; return 0

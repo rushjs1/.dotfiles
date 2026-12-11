@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# One-time migration helper to back up and detach legacy pre-Stow symlinks and
-# materialize a real local ~/.gitconfig.
 
 cmd_migrate() {
   local apply=0 from_arg=""
@@ -21,14 +19,14 @@ cmd_migrate() {
   local cmd_tmp="$_DOT_CMD_TMP"
   dot_inspect migrate-scan "$repo_dir" "$target" "$from_repo" >"$cmd_tmp/scan" || return 1
   local matches=() conflicts=() tag val
-  while IFS= read -r -d '' tag && IFS= read -r -d '' val; do
+  while read_fields tag val; do
     if [[ "$tag" == "M" ]]; then matches+=("$val"); else conflicts+=("$val"); fi
   done < "$cmd_tmp/scan"
 
   if [[ ${#matches[@]} -eq 0 ]]; then
     print_ok "No legacy dotfiles symlinks found in $target (source checkout: $from_repo)"
   else
-    local backup_dir="" rel full link_text gc_tmp parent_dir dst
+    local backup_dir="" rel full link_text gc_tmp parent_dir skill_root dst
     if ((apply)); then
       make_backup_dir backup_dir "$target" stow-migration || return 1
       print_step "Backing up legacy symlinks to $backup_dir"
@@ -38,7 +36,12 @@ cmd_migrate() {
 
     for rel in "${matches[@]}"; do
       full="$target/$rel"; link_text="$(readlink "$full")"
-      if [[ -d "$full" && "$rel" != .agents/skills/* && "$rel" != .claude/skills/* && "$rel" != .gemini/config/skills/* && "$rel" != .pi/agent/skills/* ]]; then
+      skill_root=""
+      case "$rel" in
+        .agents/skills/*|.claude/skills/*|.gemini/config/skills/*|.pi/agent/skills/*)
+          skill_root="$target/${rel%%/skills/*}/skills" ;;
+      esac
+      if [[ -d "$full" && -z "$skill_root" ]]; then
         print_info "Note: $rel is a folded directory symlink -> $link_text (check for untracked app files in source)"
       fi
       if ((apply)); then
@@ -61,14 +64,11 @@ cmd_migrate() {
         else
           mv -- "$full" "$dst"
           printf 'DETACHED: %s -> %s (backup: %s)\n' "$rel" "$link_text" "$dst"
-          case "$rel" in
-            .agents/skills/*/*|.claude/skills/*/*|.gemini/config/skills/*/*|.pi/agent/skills/*/*)
-              parent_dir="${full%/*}"
-              while [[ "$parent_dir" != "$target/.agents/skills" && "$parent_dir" != "$target/.claude/skills" && "$parent_dir" != "$target/.gemini/config/skills" && "$parent_dir" != "$target/.pi/agent/skills" && "$parent_dir" != "$target" ]]; do
-                rmdir -- "$parent_dir" 2>/dev/null || break
-                parent_dir="${parent_dir%/*}"
-              done ;;
-          esac
+          parent_dir="${full%/*}"
+          while [[ -n "$skill_root" && "$parent_dir" == "$skill_root/"* ]]; do
+            rmdir -- "$parent_dir" 2>/dev/null || break
+            parent_dir="${parent_dir%/*}"
+          done
         fi
       elif [[ "$rel" == ".gitconfig" ]]; then
         printf 'WOULD MATERIALIZE LOCAL FILE AND BACK UP SYMLINK: %s -> %s\n' "$rel" "$link_text"
@@ -80,6 +80,6 @@ cmd_migrate() {
 
   if [[ ${#conflicts[@]} -gt 0 ]]; then
     printf '\nManual review required (left untouched):\n'
-    for val in "${conflicts[@]}"; do printf '  %s\n' "$val"; done
+    printf '  %s\n' "${conflicts[@]}"
   fi
 }
