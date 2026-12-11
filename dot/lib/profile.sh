@@ -37,7 +37,6 @@ installed_profile_conflict() {
   esac
 }
 
-# An explicit profile takes precedence over installed links and the host default.
 resolve_host_profile() {
   local repo_dir="$1" target="$2" target_flag="$3" explicit="${4:-}" installed installed_name HOST_OS
 

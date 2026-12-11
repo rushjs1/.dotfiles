@@ -206,10 +206,8 @@ sub scan_work_env {
   }
 }
 
-# Migration also reports conflicts and detaches direct skill links. Those same
-# links are normal on a stowed home and must never block init or update.
 sub legacy_links {
-  my ($target, $from, $conflicts) = @_;
+  my ($target, $from, $migration_conflicts) = @_;
   my (%seen, @matches);
   my $emit = sub { push @matches, $_[0] unless $seen{$_[0]}++ };
   for my $pair (@LEGACY_PAIRS) {
@@ -218,19 +216,19 @@ sub legacy_links {
     if (defined(my $bad = find_bad_ancestor($target, $rel))) {
       if (is_legacy_config_link($target, $bad, $from)) {
         $emit->($bad);
-      } elsif ($conflicts) {
-        push @$conflicts, "parent symlink or non-directory: $bad (blocks $rel)";
+      } elsif ($migration_conflicts) {
+        push @$migration_conflicts, "parent symlink or non-directory: $bad (blocks $rel)";
       }
     } elsif (_lstat_ok($full)) {
       if (-l _) {
         if (is_legacy_config_link($target, $rel, $from)) { $emit->($rel); }
-        elsif ($conflicts) { push @$conflicts, "foreign symlink: $rel -> " . readlink($full); }
-      } elsif ($conflicts && !($rel eq '.config/nvim' && -d _) && $rel ne '.gitconfig') {
-        push @$conflicts, "regular file: $rel";
+        elsif ($migration_conflicts) { push @$migration_conflicts, "foreign symlink: $rel -> " . readlink($full); }
+      } elsif ($migration_conflicts && !($rel eq '.config/nvim' && -d _) && $rel ne '.gitconfig') {
+        push @$migration_conflicts, "regular file: $rel";
       }
     }
   }
-  if ($conflicts) {
+  if ($migration_conflicts) {
     for my $root (@SKILL_ROOTS) {
       next unless is_real_dir_path($target, $root);
       walk_symlinks($target, $root, 1, sub {
@@ -354,19 +352,27 @@ sub classify_link {
   return [$kind, $rel, readlink("$target/$rel")];
 }
 
+sub link_counts { return { linked => 0, total => 0, missing => 0, first => '' }; }
+
+sub missing_link {
+  my ($counts, $rel) = @_;
+  $counts->{first} = $rel if $counts->{missing} == 0;
+  $counts->{missing}++;
+}
+
 sub collect_inventory {
   my ($repo, $target, $profile, $allow_dangling) = @_;
   my @pkgs = profile_pkgs($profile);
   my %pkg_set = map { $_ => 1 } @pkgs;
   my @skills = selected_skills($repo, $profile);
-  my (%seen, %anc_seen, @blockers, @miss_cfg, @miss_sk);
-  my ($tot_cfg, $lnk_cfg, $tot_sk, $lnk_sk) = (0, 0, 0, 0);
+  my (%seen, %anc_seen, @blockers);
+  my ($config, $skill) = (link_counts(), link_counts());
 
   for my $pkg (@pkgs) {
     my $root = "$repo/home/$pkg";
     if (!-d $root) { push @blockers, ['fatal_missing_pkg', $pkg, $root]; next; }
     for my $rel (walk_files($root)) {
-      $tot_cfg++;
+      $config->{total}++;
       if ($seen{$rel}++) { push @blockers, ['fatal_duplicate', $rel, $pkg]; next; }
       if (defined(my $bad = find_bad_ancestor($target, $rel))) {
         next if ($allow_dangling && is_stale($repo, $target, $bad, \%pkg_set)) || $anc_seen{$bad}++;
@@ -382,9 +388,9 @@ sub collect_inventory {
         next;
       }
       my $dest = "$target/$rel";
-      if (!_lstat_ok($dest)) { push @miss_cfg, $rel; }
+      if (!_lstat_ok($dest)) { missing_link($config, $rel); }
       elsif (-l _) {
-        if (is_stow_canonical_link($repo, $target, $pkg, $rel)) { $lnk_cfg++; }
+        if (is_stow_canonical_link($repo, $target, $pkg, $rel)) { $config->{linked}++; }
         elsif (!($allow_dangling && is_stale($repo, $target, $rel, \%pkg_set))) {
           push @blockers, classify_link($repo, $target, $rel, 'conflict_symlink', \%pkg_set);
         }
@@ -401,21 +407,21 @@ sub collect_inventory {
         ? classify_link($repo, $target, $bad, 'skill_parent_symlink')
         : ['skill_parent_file', $bad, 'not a directory'];
     }
+    $skill->{total} += @skills;
+    next if defined $bad;
     for my $name (@skills) {
-      $tot_sk++;
-      next if defined $bad;
       my ($exp, $dest) = ("$repo/skills/$name", "$target/$root/$name");
       if (!-f "$exp/SKILL.md") { push @blockers, ['fatal_missing_skill', "$root/$name", "$exp/SKILL.md"]; next; }
-      if (!_lstat_ok($dest)) { push @miss_sk, "$root/$name"; }
+      if (!_lstat_ok($dest)) { missing_link($skill, "$root/$name"); }
       elsif (-l _) {
-        if (link_points_to($dest, $exp, 0)) { $lnk_sk++ if -e $dest; }
+        if (link_points_to($dest, $exp, 0)) { $skill->{linked}++ if -e $dest; }
         else { push @blockers, classify_link($repo, $target, "$root/$name", 'conflict_symlink'); }
       } elsif (-d _) { push @blockers, ['conflict_skill_dir', "$root/$name", 'existing skill directory']; }
       elsif (-f _)   { push @blockers, ['conflict_file',      "$root/$name", 'existing file']; }
       else           { push @blockers, ['conflict_special',   "$root/$name", 'special file']; }
     }
   }
-  return (\@blockers, $lnk_cfg, $tot_cfg, \@miss_cfg, $lnk_sk, $tot_sk, \@miss_sk, \@skills);
+  return (\@blockers, $config, $skill, scalar @skills);
 }
 
 sub _skill_link_is_stale {
@@ -457,6 +463,8 @@ sub missing_skill_links {
 
 # --- CLI dispatch ---
 
+sub record { print "$_\0" for @_; }
+
 my $cmd = shift @ARGV // die "Missing inspect command\n";
 
 if ($cmd eq 'normalize')           { print normalize_abs_path($ARGV[0]); }
@@ -465,8 +473,8 @@ elsif ($cmd eq 'same-path')        { my ($a, $b) = (abs_path($ARGV[0]), abs_path
 elsif ($cmd eq 'is-legacy-config') { print(is_legacy_config_link($ARGV[1], $ARGV[2], $ARGV[0]) ? "1\n" : "0\n"); }
 elsif ($cmd eq 'profile')          { print((detect_profile_detail($ARGV[0], $ARGV[1]))[0], "\n"); }
 elsif ($cmd eq 'verified-client')  { print(is_verified_client_home($ARGV[0], $ARGV[1]) ? "1\n" : "0\n"); }
-elsif ($cmd eq 'legacy-config')    { print "$_\0" for legacy_links($ARGV[1], $ARGV[0]); }
-elsif ($cmd eq 'missing-skills')   { print "$_->[0]\0$_->[1]\0$_->[2]\0" for missing_skill_links(@ARGV); }
+elsif ($cmd eq 'legacy-config')    { record($_) for legacy_links($ARGV[1], $ARGV[0]); }
+elsif ($cmd eq 'missing-skills')   { record(@$_) for missing_skill_links(@ARGV); }
 elsif ($cmd eq 'remove-owned') {
   my ($repo, $target, $profile, $kind, $only_stale, $dry_run, $verified_client) = @ARGV;
   my %pkg_set = map { $_ => 1 } profile_pkgs($profile);
@@ -487,7 +495,7 @@ elsif ($cmd eq 'remove-owned') {
   }
 } elsif ($cmd eq 'preflight') {
   my ($blockers) = collect_inventory(@ARGV);
-  print "$_->[0]\0$_->[1]\0$_->[2]\0" for @$blockers;
+  record(@$_) for @$blockers;
 } elsif ($cmd eq 'prospective') {
   my ($repo, $target, $profile) = @ARGV;
   for my $pkg (profile_pkgs($profile)) {
@@ -499,25 +507,25 @@ elsif ($cmd eq 'remove-owned') {
 } elsif ($cmd eq 'doctor') {
   my ($repo, $target, $profile) = @ARGV;
   my %pkg_set = map { $_ => 1 } profile_pkgs($profile);
-  my ($blockers, $lc, $tc, $mc, $ls, $ts, $ms, $skills) = collect_inventory($repo, $target, $profile, 1);
-  my $sc = grep { is_stale($repo, $target, $_, \%pkg_set) } managed_symlinks($repo, $target);
-  my $ss = scalar owned_skills($repo, $target, $profile, 1);
+  my ($blockers, $config, $skill, $skill_count) = collect_inventory($repo, $target, $profile, 1);
+  my $stale_config = grep { is_stale($repo, $target, $_, \%pkg_set) } managed_symlinks($repo, $target);
+  my $stale_skills = scalar owned_skills($repo, $target, $profile, 1);
   my %brels = map { $_->[1] => 1 } @$blockers;
   my @leg = grep { $_ ne '.gitconfig' && !$brels{$_} } legacy_links($target, $repo);
   my $gi = "$target/.config/dotfiles/git.inc";
   my $gi_ok = (-l $gi && link_points_to($gi, "$repo/home/common/.config/dotfiles/git.inc", 1) && -r $gi) ? 1 : 0;
 
-  print "B\0$_->[0]\0$_->[1]\0$_->[2]\0" for @$blockers;
-  print "C\0$lc\0$tc\0" . scalar(@$mc) . "\0" . ($mc->[0] // '') . "\0";
-  print "SC\0$sc\0";
-  print "S\0$ls\0$ts\0" . scalar(@$ms) . "\0" . ($ms->[0] // '') . "\0" . scalar(@SKILL_ROOTS) . "\0" . scalar(@$skills) . "\0";
-  print "SS\0$ss\0";
-  print "L\0" . scalar(@leg) . "\0" . ($leg[0] // '') . "\0";
-  print "GI\0$gi_ok\0";
+  record('B', @$_) for @$blockers;
+  record('C', @$config{qw(linked total missing first)});
+  record('SC', $stale_config);
+  record('S', @$skill{qw(linked total missing first)}, scalar @SKILL_ROOTS, $skill_count);
+  record('SS', $stale_skills);
+  record('L', scalar @leg, $leg[0] // '');
+  record('GI', $gi_ok);
 } elsif ($cmd eq 'migrate-scan') {
   my @conflicts;
-  print "M\0$_\0" for legacy_links($ARGV[1], $ARGV[2], \@conflicts);
-  print "C\0$_\0" for @conflicts;
+  record('M', $_) for legacy_links($ARGV[1], $ARGV[2], \@conflicts);
+  record('C', $_) for @conflicts;
 } elsif ($cmd eq 'check-backup-item') {
   my ($repo, $target, $profile, $kind, $rel) = @ARGV;
   my %pkg_set = map { $_ => 1 } profile_pkgs($profile);

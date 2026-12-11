@@ -118,7 +118,6 @@ cmd_update() {
     fi
   fi
 
-  # A fast-forward can introduce conflicts that did not exist before the fetch.
   local all_msgs hard_kinds hard_msgs backup_kinds backup_rels rel msg
   dot_inspect legacy-config "$repo_dir" "$target" >"$cmd_tmp/legacy" || return 1
   dot_inspect preflight "$repo_dir" "$target" "$profile" 1 >"$cmd_tmp/preflight" || return 1

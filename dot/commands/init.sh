@@ -18,7 +18,8 @@ cmd_init() {
     return 1
   }
 
-  local all_msgs hard_kinds hard_msgs backup_kinds backup_rels idx msg fatal_msgs=() other_msgs=() manual_msgs=() legacy=0
+  local all_msgs hard_kinds hard_msgs backup_kinds backup_rels idx
+  local fatal_msgs=() other_msgs=() manual_msgs=() legacy=0
   dot_inspect preflight "$repo_dir" "$target" "$profile" 1 >"$cmd_tmp/preflight" || return 1
   load_preflight_blockers "$cmd_tmp/preflight"
   for ((idx = 0; idx < ${#hard_kinds[@]}; idx++)); do
@@ -29,12 +30,21 @@ cmd_init() {
       *)             manual_msgs+=("${hard_msgs[$idx]}") ;;
     esac
   done
-  if [[ ${#fatal_msgs[@]} -gt 0 ]];  then for msg in "${fatal_msgs[@]}";  do print_err "$msg"; done; return 1; fi
-  if [[ ${#other_msgs[@]} -gt 0 ]];  then for msg in "${other_msgs[@]}";  do print_err "$msg"; done; print_err "Unstow the existing profile before initializing $profile."; return 1; fi
-  if ((legacy)); then print_err "Legacy dotfiles symlinks block initialization. Run dot/bin/dot migrate --apply$target_flag first."; return 1; fi
-  if [[ ${#manual_msgs[@]} -gt 0 ]]; then for msg in "${manual_msgs[@]}"; do print_err "$msg"; done; print_err "Blocking directories or shared parent paths above require manual review (not backed up automatically)."; return 1; fi
+  if ((${#fatal_msgs[@]})); then print_err "${fatal_msgs[@]}"; return 1; fi
+  if ((${#other_msgs[@]})); then
+    print_err "${other_msgs[@]}" "Unstow the existing profile before initializing $profile."
+    return 1
+  fi
+  if ((legacy)); then
+    print_err "Legacy dotfiles symlinks block initialization. Run dot/bin/dot migrate --apply$target_flag first."
+    return 1
+  fi
+  if ((${#manual_msgs[@]})); then
+    print_err "${manual_msgs[@]}" "Blocking directories or shared parent paths above require manual review (not backed up automatically)."
+    return 1
+  fi
 
-  # Verify stale-link scan readability BEFORE prompts, packages, or any backup moves.
+  # An unreadable subtree must stop init before any package or backup changes.
   local init_verified_client
   init_verified_client="$(dot_inspect verified-client "$repo_dir" "$target")" || return 1
   dot_inspect remove-owned "$repo_dir" "$target" "$profile" cfg 1 1 "$init_verified_client" >/dev/null || return 1

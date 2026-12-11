@@ -21,7 +21,10 @@ print_fail() { _dot_emit 1 '\033[0;31m✗\033[0m  '   '[fail] ' "$1"; }
 print_info() { _dot_emit 1 '\033[0;36mℹ\033[0m  '   '[info] ' "$1"; }
 print_skip() { _dot_emit 1 '\033[2m•\033[0m  '      '[skip] ' "$1"; }
 print_plan() { _dot_emit 1 '\033[0;36m→\033[0m  '   '[plan] ' "$1"; }
-print_err()  { _dot_emit 2 '\033[0;31m✗\033[0m  '   ''        "$1"; }
+print_err() {
+  local message
+  for message in "$@"; do _dot_emit 2 '\033[0;31m✗\033[0m  ' '' "$message"; done
+}
 
 # Default-no interactive confirmation prompt. Fails on non-TTY or EOF.
 confirm() {

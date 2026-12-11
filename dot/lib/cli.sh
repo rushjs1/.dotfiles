@@ -146,7 +146,6 @@ make_backup_dir() {
   printf -v "$1" '%s' "$_bd"
 }
 
-# Preview and apply use the same ordered plan. Recheck each path before moving it.
 backup_conflict_paths() {
   local repo_dir="$1" target="$2" profile="$3" prefix="$4"
   local i moved=0 kind rel status_item reason dst

@@ -30,13 +30,13 @@ cmd_stow() {
   resolve_target "$target_arg" || return $?
 
   dot_mktemp_dir stow || return 1
-  local cmd_tmp="$_DOT_CMD_TMP" backup_dir="" verified_client=0 installed_ev conflict msg kind
+  local cmd_tmp="$_DOT_CMD_TMP" backup_dir="" client_before_unlink=0 installed_ev conflict kind
   local all_msgs hard_kinds hard_msgs backup_kinds backup_rels
 
   if [[ "$action" == "unstow" ]]; then
-    verified_client="$(dot_inspect verified-client "$repo_dir" "$target")" || return $?
+    client_before_unlink="$(dot_inspect verified-client "$repo_dir" "$target")" || return $?
     for kind in cfg skills; do
-      dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 0 "$dry_run" "$verified_client" || return $?
+      dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 0 "$dry_run" "$client_before_unlink" || return $?
     done
     return 0
   fi
@@ -68,15 +68,14 @@ cmd_stow() {
   dot_inspect preflight "$repo_dir" "$target" "$profile" "$allow_dangling" >"$cmd_tmp/preflight" || return 1
   load_preflight_blockers "$cmd_tmp/preflight"
   if ((${#all_msgs[@]} && !backup_conflicts)); then
-    for msg in "${all_msgs[@]}"; do print_err "$msg"; done
+    print_err "${all_msgs[@]}"
     if [[ "$action" == "restow" && ${#hard_msgs[@]} -eq 0 ]]; then
       print_err "No files were changed. Move the conflicting paths aside or rerun with: dot/bin/dot restow $profile --backup-conflicts$target_flag"
     fi
     return 1
   fi
   if ((${#hard_msgs[@]})); then
-    for msg in "${hard_msgs[@]}"; do print_err "$msg"; done
-    print_err "Blocking paths above require manual review (not backed up automatically)."
+    print_err "${hard_msgs[@]}" "Blocking paths above require manual review (not backed up automatically)."
     return 1
   fi
   if ((${#backup_rels[@]})); then check_backup_root_safe "$target" || return 1; fi
@@ -86,10 +85,9 @@ cmd_stow() {
     return 0
   fi
 
-  # Removing the last client config link would erase the evidence needed for skill pruning.
-  verified_client="$(dot_inspect verified-client "$repo_dir" "$target")" || return $?
+  client_before_unlink="$(dot_inspect verified-client "$repo_dir" "$target")" || return $?
   for kind in cfg skills; do
-    dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 1 1 "$verified_client" >"$cmd_tmp/pruned_$kind" || return $?
+    dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 1 1 "$client_before_unlink" >"$cmd_tmp/pruned_$kind" || return $?
   done
 
   if ((dry_run)); then
@@ -107,7 +105,7 @@ cmd_stow() {
     backup_conflict_paths "$repo_dir" "$target" "$profile" restow-conflicts || return 1
   fi
   for kind in cfg skills; do
-    dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 1 0 "$verified_client" || return $?
+    dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 1 0 "$client_before_unlink" || return $?
   done
   _stow_link "$repo_dir" "$target" "$profile" 0 "$cmd_tmp" "${packages[@]}" || {
     local link_rc=$?
