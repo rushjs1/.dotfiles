@@ -20,7 +20,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from frame_check import mapping, need, png_size, read_json, save
+from frame_check import mapping, need, outline_frame, png_size, read_json, save
 
 REMOTE = "https://mcp.figma.com/mcp"
 DESKTOP = "http://127.0.0.1:3845/mcp"
@@ -94,14 +94,15 @@ async def measure(args, report):
                             if c.type != "text":
                                 continue
                             try:
-                                root = ET.fromstring(c.text)
-                            except ET.ParseError:
+                                frame = outline_frame(c.text, m["frameId"])
+                            except (ValueError, ET.ParseError):
                                 continue
-                            if root.get("id") == m["frameId"]:
-                                save(args.save_outline, c.text.encode())
-                                break
+                            if frame.get("hidden") == "true" or frame.get("visible") == "false":
+                                continue
+                            save(args.save_outline, ET.tostring(frame, encoding="utf-8"))
+                            break
                         else:
-                            raise ValueError("result did not contain a standalone XML outline with the requested root")
+                            raise ValueError(f"result did not contain a complete visible outline for frame {m['frameId']}")
                     if name == "get_screenshot" and args.save_png:
                         png = next((c for c in res.content if c.type == "image" and c.mimeType == "image/png"), None)
                         need(png, "no inline PNG; save the scoped Figma image using your connected agent")

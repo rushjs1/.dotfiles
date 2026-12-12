@@ -27,7 +27,7 @@ A capture writes `spec.json`, the snapshot. When it includes an image, it also w
   - Capture finds the mapped frame by its `id` and ignores any text or other layers around it.
   - One outline of a parent section can therefore serve every frame inside it.
   - A hidden target fails the capture, and so does a frame inside a hidden layer.
-- Write a large outline straight to disk instead of copying it through the conversation:
+- If you still need the outline, save just the requested frame subtree to disk. The probe accepts surrounding prose and skips unrelated layers.
 
   ```sh
   uv run "$SKILL/scripts/mcp_probe.py" --server desktop --map map.json \
@@ -35,7 +35,7 @@ A capture writes `spec.json`, the snapshot. When it includes an image, it also w
   ```
 
   - `--server desktop` needs the Figma desktop app running with its MCP server enabled and the file open.
-  - `--server remote` needs an MCP OAuth token in `FIGMA_MCP_ACCESS_TOKEN`. This is a different credential from the REST token.
+  - `--server remote` needs an MCP OAuth token in `FIGMA_MCP_ACCESS_TOKEN`. This is a different credential from the REST token. If your client manages OAuth, call its connected tools directly. Keep credentials in the client.
 
 ## Local `.fig` export (`from-fig`)
 
@@ -52,6 +52,29 @@ A capture writes `spec.json`, the snapshot. When it includes an image, it also w
 - Capture stores a copy named by its content hash beside `spec.json`.
 - Recapturing a snapshot that already has an image needs a new image (`--render` or `--reference`). For a new REST or `.fig` revision, capture refuses the previous image unchanged.
 
+## Repeat checks in Playwright
+
+In a running Python Playwright test, add `$SKILL/scripts` to the Python path. Use a fresh page for each edit. Keep the browser process open across checks. For a logged-in flow, set up authentication and the requested state before measuring.
+
+```python
+from frame_check import check_page, load_snapshot
+
+def verify_edit(browser, path, url, ready):
+    snapshot = load_snapshot(path)
+    page = browser.new_page(viewport=snapshot["map"]["viewport"], device_scale_factor=1, reduced_motion="reduce")
+    try:
+        response = page.goto(url, wait_until="load")
+        if response is not None and not response.ok:
+            raise ValueError(f"Page returned HTTP {response.status}")
+        page.locator(ready).wait_for(state="visible")
+        page.evaluate("() => document.fonts.ready.then(() => true)")
+        return check_page(page, snapshot, 0.5, path.parent)
+    finally:
+        page.close()
+```
+
+Pass a synchronous Playwright browser, a `pathlib.Path` to `spec.json`, the route URL and a unique ready selector. Check that the returned `status` is `match`. Preserve the report on mismatch. For the checkout audit, use the audit runner so it also verifies the Git source and records each state.
+
 ## Timing a slow MCP path
 
 `mcp_probe.py` times individual reads without printing design data.
@@ -59,4 +82,6 @@ A capture writes `spec.json`, the snapshot. When it includes an image, it also w
 - **Flags:** `--tool get_metadata|get_design_context|get_screenshot` (repeatable) and `--out timing.json`.
 - **Output:** the times for initialize, list-tools and each call, in milliseconds, plus each reply's size.
 
-Use it to show where a slow run's time goes. Record agent tokens and retries from the agent runner.
+Separate first capture from repeat checks. Compare the same fields, pixels and browser setup on both paths. Count errors and retries separately. A warm metadata read can cost less than launching Chromium.
+
+See [the measured tradeoffs](benchmark.md) for hosted geometry, local renders and checkout audits.

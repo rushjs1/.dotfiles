@@ -5,18 +5,16 @@ description: Figma frame check. Measure a running web page against one Figma fra
 
 # Figma frame check
 
-On a large file, each Figma call can take minutes. This skill reads one frame **once** into a local **snapshot**. After that, it measures the running app against the snapshot in about half a second per check, with zero Figma calls.
+Capture one frame once. After each edit, measure the running app against that snapshot with zero Figma calls. The result covers the captured design. It cannot tell you whether a teammate has changed the file since then.
 
 ## Figma call budget
 
-Verifying a frame takes two or three Figma reads: `get_metadata` for layer IDs, one capture call, and, for an MCP capture that compares pixels, one saved `get_screenshot`. Scope every read to a node ID.
-
-- Start from a frame link that contains `node-id` (in Figma, right-click the frame and choose **Copy link to selection**). When the request has no link, ask for one. A link is much faster than browsing a large file for the frame.
-- `get_metadata` on the frame is the cheap first read: layer IDs, names, types and sizes.
-- `get_design_context` is for building, and it is the largest and slowest read. Call it on the one child you are building, and narrow to a smaller child when the reply is truncated.
-- Call `get_screenshot` once per frame, either to see it or to save the reference PNG.
-- After capture, the snapshot is the design, and every check reads it. When another skill or a ticket asks you to re-check the page against Figma, run `verify` against the snapshot. Recapture only when the design itself changed.
-- A 429 or rate-limit reply ends Figma reads for this run. Report it, and keep working from the snapshot.
+- Start with **Copy link to selection** and run `init` before any design read. Ask for a frame link if you cannot identify the target.
+- If you know the layer IDs, skip discovery. Otherwise call `get_metadata` on the smallest useful frame once. For width and height checks, save that same reply for `import-outline`.
+- For other fields, capture all mapped nodes together. Add one 1× screenshot per visual state if the source does not render it. Use `get_design_context` only for the child you need to implement.
+- If the server requires a session, use the connected client to create it once and pass its ID on each file call.
+- Read comments only when the task includes feedback. Scope the request to the frame where possible. A snapshot contains neither comments nor live collaborator activity.
+- For the latest design, check freshness once at handoff. Use `--if-current` with REST or a current local export. Recapture unversioned MCP evidence. If a refresh fails, report the previous snapshot as an older baseline. Stop Figma reads on a rate limit.
 
 ## Setup
 
@@ -40,7 +38,7 @@ uv run "$CLI" init --url 'https://www.figma.com/design/KEY/Name?node-id=12-345' 
 - It writes `map.json` into `dir`. The default `dir` is `~/.cache/figma-frame-check/<fileKey>/<12-345>/`, which every worktree shares. Change the root with `FIGMA_FRAME_CACHE`, or set the folder with `--dir`.
 - An existing map in that folder is kept as it is.
 
-Done when it prints `dir`. Set `DIR` to that path. If `ready` is true and the user did not ask for the latest design, go to step 4. `ready` means a snapshot exists, matches this map and has its PNG.
+Set `DIR` to the printed `dir`. When `ready` is true, the snapshot matches the saved map and any attached PNG passed its integrity check. Check `keptFromExistingMap` and confirm the saved selector, viewport and fields cover this request. Pixel checks also require `hasReferencePng: true`. If the capture covers the request and the pinned revision is acceptable, go to step 4.
 
 ## 2. Map targets
 
@@ -71,7 +69,7 @@ Done when every element the ticket names has a target.
 
 ## 3. Capture
 
-Run from `$DIR`, using the first source you have. [references/capture.md](references/capture.md) has each source's flags, freshness rules and errors.
+Run from `$DIR`. Use a saved outline for dimensions alone. Choose a versioned source when the review requires a design revision. [references/capture.md](references/capture.md) has each source's flags, freshness rules and errors.
 
 | Source | Command | Reference PNG |
 | --- | --- | --- |
@@ -80,9 +78,11 @@ Run from `$DIR`, using the first source you have. [references/capture.md](refere
 | Figma MCP `get_metadata` only | save the outline as `frame.xml`, then `uv run "$CLI" import-outline --map map.json --input frame.xml --out spec.json` | with `--reference frame.png` |
 | Local `.fig` export and OpenPencil | `uv run "$CLI" from-fig --fig design.fig --page 'Page' --map map.json --out spec.json --render` | yes |
 
-Done when capture exits 0 and prints its summary. From here on, the snapshot is the design.
+Done when capture exits 0 and the summary covers the requested fields. Keep the snapshot and any PNG together.
 
 ## 4. Verify after each edit
+
+For a running Python Playwright suite, [reuse Chromium](references/capture.md#repeat-checks-in-playwright) and open a fresh page per check. For a single check, run the CLI.
 
 ```sh
 uv run "$CLI" verify --snapshot "$DIR/spec.json" --url http://localhost:3000/orders \
@@ -101,7 +101,6 @@ uv run "$CLI" verify --snapshot "$DIR/spec.json" --url http://localhost:3000/ord
   - Keep icons strict with `--region NODE_ID=0`. The icon's `x`, `y`, `width` and `height` must be mapped.
   - Flag cut-off labels with `--reject-truncation NODE_ID`.
 - `--evidence-dir` saves `actual.png` and `report.json`, plus `reference.png` and `diff.png` when the snapshot has an image.
-- **Logged-in flows:** from an existing Python Playwright test, add `$SKILL/scripts` to `sys.path` and `from frame_check import check_page, load_snapshot`. After login, call `check_page(page, load_snapshot(path), 0.5, path.parent)` with the snapshot's viewport and a device scale factor of 1.
 
 Done when verify exits 0, or every difference it reports is fixed or explained.
 

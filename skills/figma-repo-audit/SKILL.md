@@ -7,11 +7,13 @@ description: Audit a branch, commit or worktree against Figma frames for a final
 
 Start the reply with **PASS** or **FAIL** on its own line, then one sentence on why. On FAIL, put **How to fix:** next with the first corrections. Link `report.html` and the images or recording that show each problem. On exit 2, say "verification incomplete". Change application code only when the user also asks for repairs.
 
-The audit makes no Figma calls. It serves or launches the app from the checkout, drives each declared state in Chromium, and compares it with a local snapshot. A PASS covers the declared states, the properties their snapshots map, and the frame images.
+The audit makes no Figma calls. It launches the app from the checkout and checks each declared state in Chromium. A PASS covers the mapped properties and any compared pixels at the captured revision. Report property-only cases explicitly. Current comments and collaborator activity require separate evidence.
 
 ## 1. Snapshots
 
-Capture each frame with figma-frame-check, steps 1–3 of [its SKILL.md](../figma-frame-check/SKILL.md). Reuse the snapshots captured while building; its `init` prints where each one lives. Capture from Figma, so the expectation stays independent of the code under review. The audit checks exactly the fields a snapshot maps, so map every property the review must cover. Each case needs the frame's 1× reference PNG beside its `spec.json`, unless the case sets `"visual": false` to compare properties only, as with an MCP capture that has no PNG. A property-only pass can miss artwork, icons, shadows and spacing outside the mapped fields, so get the PNG whenever you can.
+Capture each frame with figma-frame-check, steps 1–3 of [its SKILL.md](../figma-frame-check/SKILL.md). Reuse the snapshots captured while building. Run `init` to locate them. If the user asks for the latest design, [check freshness](../figma-frame-check/references/capture.md) before pinning the snapshots. Use the same pins across branches so a teammate's design edits cannot change the comparison halfway through.
+
+Use design evidence independent of the code under review. Map every property the review must cover. Each visual case needs the frame's 1× PNG beside `spec.json`. If the capture lacks a PNG, set `"visual": false` for a property-only check. That check can miss artwork, shadows and spacing outside the mapped fields.
 
 Done when every frame, viewport, theme and interaction state in the brief has a snapshot, with a PNG for each visual case.
 
