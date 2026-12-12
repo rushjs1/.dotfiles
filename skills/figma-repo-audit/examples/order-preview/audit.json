@@ -1,0 +1,46 @@
+{
+  "app": {
+    "staticRoot": "skills/figma-repo-audit/examples/order-preview/web"
+  },
+  "cases": [
+    {
+      "name": "Desktop order preview",
+      "route": "/",
+      "snapshot": "design/desktop/spec.json",
+      "design": {
+        "fileKey": "RepoAuditControl",
+        "frameId": "1418927300:2",
+        "snapshotSha256": "ddd8de008505c162b6a0cb3c47b8b72ab29f5527058cd406bdf6f091db369754"
+      },
+      "ready": ".tile[aria-expanded=false]"
+    },
+    {
+      "name": "Compact order preview",
+      "route": "/",
+      "snapshot": "design/compact/spec.json",
+      "design": {
+        "fileKey": "RepoAuditControl",
+        "frameId": "1418927300:8",
+        "snapshotSha256": "16fe3eed4854f430a93d6671fd057795f43ffd0fb264ca649ed36a5bbcb2858d"
+      },
+      "ready": ".tile[aria-expanded=false]"
+    },
+    {
+      "name": "Expanded order preview",
+      "route": "/",
+      "snapshot": "design/expanded/spec.json",
+      "design": {
+        "fileKey": "RepoAuditControl",
+        "frameId": "1418927300:14",
+        "snapshotSha256": "cbddc86694f8f0fc2c5566da0c7cad28d01bf15ca0b730ad1c5b6fd37c3d0266"
+      },
+      "ready": ".tile[aria-expanded=true]",
+      "actions": [
+        {
+          "op": "click",
+          "selector": ".tile"
+        }
+      ]
+    }
+  ]
+}
