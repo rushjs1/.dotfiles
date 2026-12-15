@@ -11,10 +11,8 @@ _export_git_common_dir() {
 
 cmd_export() {
   local arg
-  for arg in "$@"; do
-    case "$arg" in --help|-h) dot_help export; return 0 ;; esac
-  done
-  if [[ "${1:-}" == "help" ]]; then dot_help export; return 0; fi
+  [[ "${1:-}" == help ]] && { dot_help export; return 0; }
+  for arg in "$@"; do [[ "$arg" == --help || "$arg" == -h ]] && { dot_help export; return 0; }; done
   if [[ $# -ne 1 ]]; then dot_usage export >&2; return 2; fi
   require_existing_dir "$1" "Export target" || return $?
 
@@ -55,7 +53,7 @@ cmd_export() {
   fi
 
   dot_mktemp_dir export || return 1
-  local build="$_DOT_CMD_TMP" skill name
+  local build="$_DOT_CMD_TMP" skill
   mkdir "$build/linked" "$build/repo"
 
   run_sub_dot stow client --target "$build/linked" >/dev/null
@@ -66,9 +64,8 @@ cmd_export() {
   # Link Claude Code skills to .agents/skills instead of keeping a second copy.
   shopt -s nullglob
   for skill in "$build/repo/home/.claude/skills"/*; do
-    name="${skill##*/}"
     rm -rf -- "$skill"
-    ln -s "../../.agents/skills/$name" "$skill"
+    ln -s "../../.agents/skills/${skill##*/}" "$skill"
   done
   shopt -u nullglob
 

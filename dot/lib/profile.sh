@@ -52,33 +52,29 @@ resolve_host_profile() {
 
   installed="$(dot_inspect profile "$repo_dir" "$target")" || return 1
   if [[ "$installed" == "mixed" ]]; then
-    print_err "Mixed profile links detected in $target (both client and full/omarchy links exist)."
-    print_err "Unstow one profile first (for example: dot/bin/dot unstow client$target_flag) before continuing."
+    print_err "Mixed profile links detected in $target (both client and full/omarchy links exist)." \
+      "Unstow one profile first (for example: dot/bin/dot unstow client$target_flag) before continuing."
     return 1
   fi
 
   if [[ -n "$explicit" ]]; then
     installed_name="$(installed_profile_conflict "$explicit" "$installed")"
     if [[ -n "$installed_name" ]]; then
-      print_err "Target $target currently has $installed_name links installed."
-      print_err "Run dot/bin/dot unstow $installed_name$target_flag before switching to $explicit."
+      print_err "Target $target currently has $installed_name links installed." \
+        "Run dot/bin/dot unstow $installed_name$target_flag before switching to $explicit."
       return 1
     fi
-    profile="$explicit"
-    return 0
+    profile="$explicit"; return 0
   fi
 
   case "$HOST_OS:$installed" in
     Darwin:none|Darwin:full)                   profile="personal" ;;
     Darwin:client)                             profile="client" ;;
     omarchy:none|omarchy:full|omarchy:omarchy) profile="omarchy" ;;
-    Darwin:omarchy)
-      print_err "Target $target currently has omarchy links installed, which is not supported on macOS."
-      print_err "Run dot/bin/dot unstow omarchy$target_flag before running on macOS."
-      return 1 ;;
-    omarchy:client)
-      print_err "Target $target currently has client links installed, which is not supported on Omarchy."
-      print_err "Run dot/bin/dot unstow client$target_flag before running on Omarchy."
+    Darwin:omarchy|omarchy:client)
+      local os_label="macOS"; [[ "$HOST_OS" == "omarchy" ]] && os_label="Omarchy"
+      print_err "Target $target currently has $installed links installed, which is not supported on $os_label." \
+        "Run dot/bin/dot unstow $installed$target_flag before running on $os_label."
       return 1 ;;
   esac
 }

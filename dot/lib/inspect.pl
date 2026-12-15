@@ -29,20 +29,18 @@ for my $root (@SKILL_ROOTS) {
 }
 
 # Target => old-repo-relative pairs created by main's legacy install.sh.
-my @LEGACY_PAIRS = (
-  ['.ideavimrc', '.ideavimrc'], ['.gitconfig', '.gitconfig'],
-  ['.zshrc', '.zshrc'], ['.wezterm.lua', '.wezterm.lua'],
-  ['.config/ghostty/config', 'ghostty/config'],
-  ['.config/ghostty/config.linux', 'ghostty/config.linux'],
-  ['.config/herdr/config.toml', 'herdr/config.toml'],
-  ['.config/hypr/bindings.lua', 'hypr/bindings.lua'],
-  ['.config/hypr/input.lua', 'hypr/input.lua'],
-  ['.config/nvim', 'nvim-lazy'],
-  ['.config/omarchy/shell.json', 'omarchy/shell.json'],
-  ['.config/zsh/config.linux', 'zsh/config.linux'],
-  ['.local/share/fonts/dotfiles-meslo.ttf', 'assets/mesloNerdFont.ttf'],
+my %LEGACY_MAP = (
+  (map { $_ => $_ } qw(.ideavimrc .gitconfig .zshrc .wezterm.lua)),
+  '.config/ghostty/config'                => 'ghostty/config',
+  '.config/ghostty/config.linux'          => 'ghostty/config.linux',
+  '.config/herdr/config.toml'             => 'herdr/config.toml',
+  '.config/hypr/bindings.lua'             => 'hypr/bindings.lua',
+  '.config/hypr/input.lua'                => 'hypr/input.lua',
+  '.config/nvim'                          => 'nvim-lazy',
+  '.config/omarchy/shell.json'            => 'omarchy/shell.json',
+  '.config/zsh/config.linux'              => 'zsh/config.linux',
+  '.local/share/fonts/dotfiles-meslo.ttf' => 'assets/mesloNerdFont.ttf',
 );
-my %LEGACY_MAP = map { $_->[0] => $_->[1] } @LEGACY_PAIRS;
 my @CLIENT_LEGACY_DIRS = (
   '.config/ghostty', '.config/herdr', '.config/nvim', '.config/zsh',
   '.agents/skills', '.claude/skills', 'Library/Application Support/Code/User',
@@ -65,8 +63,6 @@ sub _lexical_parts {
   return \@out;
 }
 
-sub normalize_abs_path { '/' . join('/', @{ _lexical_parts($_[0], 0) }) }
-
 # Exact lexical ownership check: never collapses '..' across a symlink component.
 sub link_points_to {
   my ($link, $expected, $require_rel) = @_;
@@ -74,25 +70,19 @@ sub link_points_to {
   return 0 unless defined $dest;
   return 0 if $require_rel && $dest =~ m{^/};
   my $parts = _lexical_parts(($dest =~ m{^/}) ? $dest : dirname($link) . "/$dest", 1);
-  return (defined $parts && ('/' . join('/', @$parts)) eq $expected) ? 1 : 0;
+  return defined($parts) && ('/' . join('/', @$parts)) eq $expected ? 1 : 0;
 }
 
-# Exact relative link string GNU Stow creates from $target/$rel to $stow_dir/$pkg_rel.
-sub stow_expected_rel {
-  my ($stow_dir, $target, $rel, $pkg_rel) = @_;
-  my $rel_stow = File::Spec->abs2rel($stow_dir, $target);
-  my $depth = ($rel =~ tr{/}{/});
-  my $prefix = ('../' x $depth);
-  return ($rel_stow eq '.') ? "$prefix$pkg_rel" : "$prefix$rel_stow/$pkg_rel";
-}
-
+# Match GNU Stow's exact relative link string from $target/$rel to $repo/home/$pkg/$rel.
 sub is_stow_canonical_link {
   my ($repo, $target, $pkg, $rel) = @_;
   my $link = "$target/$rel";
   my $dest = readlink($link);
   return 0 unless defined $dest;
-  return 0 unless $dest eq stow_expected_rel("$repo/home", $target, $rel, "$pkg/$rel");
-  return link_points_to($link, "$repo/home/$pkg/$rel", 1);
+  my $rel_stow = File::Spec->abs2rel("$repo/home", $target);
+  my $prefix = '../' x ($rel =~ tr{/}{/});
+  my $exp_rel = $rel_stow eq '.' ? "$prefix$pkg/$rel" : "$prefix$rel_stow/$pkg/$rel";
+  return $dest eq $exp_rel && link_points_to($link, "$repo/home/$pkg/$rel", 1) ? 1 : 0;
 }
 
 sub _lstat_ok {
@@ -210,8 +200,7 @@ sub legacy_links {
   my ($target, $from, $migration_conflicts) = @_;
   my (%seen, @matches);
   my $emit = sub { push @matches, $_[0] unless $seen{$_[0]}++ };
-  for my $pair (@LEGACY_PAIRS) {
-    my ($rel) = @$pair;
+  for my $rel (sort keys %LEGACY_MAP) {
     my $full = "$target/$rel";
     if (defined(my $bad = find_bad_ancestor($target, $rel))) {
       if (is_legacy_config_link($target, $bad, $from)) {
@@ -321,12 +310,6 @@ sub detect_profile_detail {
   return ($prof, $incomplete);
 }
 
-sub is_verified_client_home {
-  my ($repo, $target) = @_;
-  my ($prof, $incomplete) = detect_profile_detail($repo, $target);
-  return ($prof eq 'client' && !$incomplete) ? 1 : 0;
-}
-
 sub skill_name {
   my ($rel) = @_;
   for my $root (@SKILL_ROOTS) {
@@ -424,16 +407,13 @@ sub collect_inventory {
   return (\@blockers, $config, $skill, scalar @skills);
 }
 
-sub _skill_link_is_stale {
-  my ($repo, $full, $name, $sel_ref, $is_client_home) = @_;
-  return 1 if _stat_type($full) eq '' || _stat_type("$repo/skills/$name/SKILL.md") ne 'f';
-  return ($is_client_home && !$sel_ref->{$name}) ? 1 : 0;
-}
-
 sub owned_skills {
-  my ($repo, $target, $profile, $only_stale, $verified_client) = @_;
+  my ($repo, $target, $profile, $only_stale, $is_client_home) = @_;
   my %sel = map { $_ => 1 } selected_skills($repo, $profile);
-  my $is_client_home = $profile eq 'client' && ($verified_client // is_verified_client_home($repo, $target));
+  if (!defined $is_client_home) {
+    my ($p, $inc) = $profile eq 'client' ? detect_profile_detail($repo, $target) : ('', 0);
+    $is_client_home = $p eq 'client' && !$inc ? 1 : 0;
+  }
   my @out;
   for my $root (@SKILL_ROOTS) {
     next unless is_real_dir_path($target, $root);
@@ -441,7 +421,8 @@ sub owned_skills {
       my ($rel, $full) = @_;
       my $name = basename($rel);
       return unless link_points_to($full, "$repo/skills/$name", 0);
-      my $stale = _skill_link_is_stale($repo, $full, $name, \%sel, $is_client_home);
+      my $stale = _stat_type($full) eq '' || _stat_type("$repo/skills/$name/SKILL.md") ne 'f'
+        || ($is_client_home && !$sel{$name});
       push @out, $rel if ($only_stale ? $stale : ($sel{$name} || $stale));
     }, 1);
   }
@@ -467,28 +448,29 @@ sub record { print "$_\0" for @_; }
 
 my $cmd = shift @ARGV // die "Missing inspect command\n";
 
-if ($cmd eq 'normalize')           { print normalize_abs_path($ARGV[0]); }
+if ($cmd eq 'normalize')           { print '/' . join('/', @{ _lexical_parts($ARGV[0], 0) }); }
 elsif ($cmd eq 'repo-link')        { print(symlink_points_into_repo($ARGV[0], $ARGV[1]) ? "1\n" : "0\n"); }
 elsif ($cmd eq 'same-path')        { my ($a, $b) = (abs_path($ARGV[0]), abs_path($ARGV[1])); print(defined($a) && defined($b) && $a eq $b ? "1\n" : "0\n"); }
 elsif ($cmd eq 'is-legacy-config') { print(is_legacy_config_link($ARGV[1], $ARGV[2], $ARGV[0]) ? "1\n" : "0\n"); }
 elsif ($cmd eq 'profile')          { print((detect_profile_detail($ARGV[0], $ARGV[1]))[0], "\n"); }
-elsif ($cmd eq 'verified-client')  { print(is_verified_client_home($ARGV[0], $ARGV[1]) ? "1\n" : "0\n"); }
 elsif ($cmd eq 'legacy-config')    { record($_) for legacy_links($ARGV[1], $ARGV[0]); }
 elsif ($cmd eq 'missing-skills')   { record(@$_) for missing_skill_links(@ARGV); }
 elsif ($cmd eq 'remove-owned') {
-  my ($repo, $target, $profile, $kind, $only_stale, $dry_run, $verified_client) = @ARGV;
+  my ($repo, $target, $profile, $only_stale, $dry_run) = @ARGV;
   my %pkg_set = map { $_ => 1 } profile_pkgs($profile);
-  my @rels;
-  if ($kind eq 'cfg') {
-    @rels = grep {
+  # Capture client-home evidence before removing configs so retired client links still prune deselected skills.
+  my $is_client_home = 0;
+  if ($profile eq 'client') {
+    my ($p, $inc) = detect_profile_detail($repo, $target);
+    $is_client_home = $p eq 'client' && !$inc ? 1 : 0;
+  }
+  my @rels = (
+    (grep {
       $only_stale ? is_stale($repo, $target, $_, \%pkg_set)
                   : do { my $p = owner_pkg($repo, $target, $_); defined $p && $pkg_set{$p} }
-    } managed_symlinks($repo, $target);
-  } elsif ($kind eq 'skills') {
-    @rels = owned_skills($repo, $target, $profile, $only_stale, $verified_client);
-  } else {
-    die "Unknown remove-owned kind: $kind\n";
-  }
+    } managed_symlinks($repo, $target)),
+    owned_skills($repo, $target, $profile, $only_stale, $is_client_home),
+  );
   for my $rel (@rels) {
     if ($dry_run) { print(($only_stale ? 'PRUNE' : 'UNLINK') . ": $rel\n"); }
     else { unlink("$target/$rel") or die "Failed to remove $target/$rel: $!\n"; }
@@ -535,22 +517,24 @@ elsif ($cmd eq 'remove-owned') {
   if ($SHARED_CONTAINERS{$rel} || $SKILL_ANCESTORS{$rel}) { print "disallowed_kind\n"; }
   elsif (defined(find_bad_ancestor($target, $rel)))       { print "bad_ancestor\n"; }
   elsif (!_lstat_ok("$target/$rel"))                      { print "missing\n"; }
-  elsif ($is_owned_cfg)                                   { print "owned_link\n"; }
-  elsif (is_legacy_config_link($target, $rel, $repo))     { print "legacy_link\n"; }
-  elsif (defined $skill && link_points_to("$target/$rel", "$repo/skills/$skill", 0)) {
-    print "owned_link\n";
-  } elsif ($kind eq 'conflict_skill_dir') {
-    my $selected = defined $skill && grep { $_ eq $skill } selected_skills($repo, $profile);
-    print($selected && -d "$target/$rel" && !-l "$target/$rel"
-      ? "ok\n" : "type_changed\n");
-  } elsif (-d "$target/$rel" && !-l "$target/$rel") {
-    print "real_dir\n";
-  } elsif ($kind eq 'conflict_symlink' || $kind eq 'parent_symlink') {
-    print(-l "$target/$rel" ? "ok\n" : "type_changed\n");
-  } elsif ($kind eq 'conflict_file' || $kind eq 'parent_file') {
-    print(-f "$target/$rel" && !-l "$target/$rel" ? "ok\n" : "type_changed\n");
-  } else {
-    print "disallowed_kind\n";
+  else {
+    my ($is_l, $is_d, $is_f) = (-l _, -d _, -f _);
+    if ($is_owned_cfg || (defined $skill && link_points_to("$target/$rel", "$repo/skills/$skill", 0))) {
+      print "owned_link\n";
+    } elsif (is_legacy_config_link($target, $rel, $repo)) {
+      print "legacy_link\n";
+    } elsif ($kind eq 'conflict_skill_dir') {
+      my $selected = defined $skill && grep { $_ eq $skill } selected_skills($repo, $profile);
+      print($selected && $is_d && !$is_l ? "ok\n" : "type_changed\n");
+    } elsif ($is_d && !$is_l) {
+      print "real_dir\n";
+    } elsif ($kind eq 'conflict_symlink' || $kind eq 'parent_symlink') {
+      print($is_l ? "ok\n" : "type_changed\n");
+    } elsif ($kind eq 'conflict_file' || $kind eq 'parent_file') {
+      print($is_f && !$is_l ? "ok\n" : "type_changed\n");
+    } else {
+      print "disallowed_kind\n";
+    }
   }
 } else {
   die "Unknown inspect command: $cmd\n";

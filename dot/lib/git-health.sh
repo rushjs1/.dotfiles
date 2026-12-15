@@ -44,50 +44,47 @@ check_target_git_health() {
     doc_fail "Cannot validate Git configuration because git is not installed"; return 0
   fi
 
-  local list_f="$iso_root/git-list" err_f="$iso_root/git-err" id_f="$iso_root/git-id"
+  local list_f="$iso_root/git-list" err_f="$iso_root/git-err" parsed_f="$iso_root/git-parsed"
   if ! _doc_git "$iso_root" "$target" config --includes --list --show-origin -z >"$list_f" 2>"$err_f"; then
     doc_fail "Malformed Git configuration under $target ($(cat "$err_f"))"; return 0
   fi
   if [[ -f "$gc" && ! -L "$gc" ]]; then doc_ok "Local ~/.gitconfig is a valid regular file"; fi
 
-  local inc_rc=0
-  perl -MCwd=abs_path -e '
+  if ! perl -MCwd=abs_path -e '
     my ($exp, $inc, $file) = @ARGV;
     open my $fh, "<", $file or exit 2; local $/; my @f = split /\0/, <$fh>;
-    my $ea = abs_path($exp);
+    my ($ea, $inc_ok, $hn, $gn, $he, $go, $ge, $hif) = (abs_path($exp), 0, 0, "", 0, "", "", 0);
     for (my $i = 0; $i + 1 < @f; $i += 2) {
-      next unless $f[$i] =~ /^file:(.*)$/s;
-      my $p = $1; my $pa = abs_path($p);
-      exit 0 if $p eq $inc || $p eq $exp || (defined $pa && defined $ea && $pa eq $ea);
+      my ($orig, $kv) = ($f[$i], $f[$i + 1]);
+      if (!$inc_ok && $orig =~ /^file:(.*)$/s) {
+        my $pa = abs_path($1);
+        $inc_ok = 1 if $1 eq $inc || $1 eq $exp || (defined $pa && defined $ea && $pa eq $ea);
+      }
+      my ($k, $v) = split /\n/, $kv, 2; $v //= "";
+      if    ($k eq "user.name")  { $hn = 1; $gn = $v; }
+      elsif ($k eq "user.email") { $he = 1; $go = $orig; $ge = $v; }
+      elsif ($k =~ /^includeif\./) { $hif = 1; }
     }
-    exit 1;
-  ' -- "$repo_dir/home/common/.config/dotfiles/git.inc" "$git_inc" "$list_f" || inc_rc=$?
-  if [[ $inc_rc -eq 0 ]]; then
-    doc_ok "Shared Git fragment (~/.config/dotfiles/git.inc) actively included by Git"
-  elif [[ $inc_rc -eq 1 ]]; then
-    if [[ -e "$gc" ]]; then doc_warn "Local ~/.gitconfig does not include ~/.config/dotfiles/git.inc (see examples/git/README.md)"; fi
-  else
+    print join("\0", $inc_ok, $hn, $gn, $he, $go, $ge, $hif), "\0";
+  ' -- "$repo_dir/home/common/.config/dotfiles/git.inc" "$git_inc" "$list_f" >"$parsed_f"; then
     print_err "Failed to inspect Git include list under $target"; return 1
   fi
 
-  local gname="" gemail="" gorig="" has_name=0 has_email=0 has_inc_if=""
-  if _doc_git "$iso_root" "$target" config --includes --show-origin -z --get user.name >"$id_f" 2>/dev/null; then
-    has_name=1; { IFS= read -r -d '' gorig; IFS= read -r -d '' gname; } <"$id_f"
-  fi
-  if _doc_git "$iso_root" "$target" config --includes --show-origin -z --get user.email >"$id_f" 2>/dev/null; then
-    has_email=1; { IFS= read -r -d '' gorig; IFS= read -r -d '' gemail; } <"$id_f"
+  local inc_ok=0 has_name=0 gname="" has_email=0 gorig="" gemail="" has_inc_if=0
+  read_fields inc_ok has_name gname has_email gorig gemail has_inc_if <"$parsed_f"
+  if ((inc_ok)); then
+    doc_ok "Shared Git fragment (~/.config/dotfiles/git.inc) actively included by Git"
+  elif [[ -e "$gc" ]]; then
+    doc_warn "Local ~/.gitconfig does not include ~/.config/dotfiles/git.inc (see examples/git/README.md)"
   fi
 
   if [[ -n "$gname" && -n "$gemail" ]]; then
     doc_ok "Default Git identity: $gname <$gemail> ($gorig)"
   elif ((has_name || has_email)); then
     doc_warn "Default Git user.name or user.email is empty or incomplete (see examples/git/README.md)"
+  elif ((has_inc_if)); then
+    print_info "No default Git identity outside conditional roots (includeIf configured; verify inside a repo with git config --show-origin --get user.email)"
   else
-    has_inc_if="$(_doc_git "$iso_root" "$target" config --includes --name-only --get-regexp '^includeif\.' 2>/dev/null || true)"
-    if [[ -n "$has_inc_if" ]]; then
-      print_info "No default Git identity outside conditional roots (includeIf configured; verify inside a repo with git config --show-origin --get user.email)"
-    else
-      doc_warn "Default Git user.name or user.email is unset (see examples/git/README.md)"
-    fi
+    doc_warn "Default Git user.name or user.email is unset (see examples/git/README.md)"
   fi
 }

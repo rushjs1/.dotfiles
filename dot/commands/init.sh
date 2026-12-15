@@ -45,10 +45,7 @@ cmd_init() {
   fi
 
   # An unreadable subtree must stop init before any package or backup changes.
-  local init_verified_client
-  init_verified_client="$(dot_inspect verified-client "$repo_dir" "$target")" || return 1
-  dot_inspect remove-owned "$repo_dir" "$target" "$profile" cfg 1 1 "$init_verified_client" >/dev/null || return 1
-  dot_inspect remove-owned "$repo_dir" "$target" "$profile" skills 1 1 "$init_verified_client" >/dev/null || return 1
+  dot_inspect remove-owned "$repo_dir" "$target" "$profile" 1 1 >/dev/null || return 1
 
   if [[ ${#backup_rels[@]} -gt 0 ]]; then
     if ((backup_conflicts == 0)); then

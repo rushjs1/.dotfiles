@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 
-_check_ignored_incoming_collisions() {
-  local repo_dir="$1" upstream="$2" work_tmp="$3"
-  local tmp_ign="$work_tmp/ign" tmp_inc="$work_tmp/inc" tmp_hits="$work_tmp/hits" perl_rc=0
+_up_git() { GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" "$@"; }
 
-  GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" ls-files --others --ignored --exclude-standard -z >"$tmp_ign" \
+_check_ignored_incoming_collisions() {
+  local upstream="$1" work_tmp="$2" perl_rc=0
+  local tmp_ign="$work_tmp/ign" tmp_inc="$work_tmp/inc" tmp_hits="$work_tmp/hits"
+
+  _up_git ls-files --others --ignored --exclude-standard -z >"$tmp_ign" \
     || { print_err "Failed to inspect ignored files in $repo_dir."; return 2; }
-  GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" diff --name-only -z HEAD "$upstream" >"$tmp_inc" \
+  _up_git diff --name-only -z HEAD "$upstream" >"$tmp_inc" \
     || { print_err "Failed to inspect incoming upstream paths in $repo_dir."; return 2; }
 
   perl -e '
@@ -55,14 +57,14 @@ cmd_update() {
     print_warn "$repo_dir is not the root of a Git checkout; skipping pull and refreshing from local files"
   else
     local top_raw top_dir git_status branch_ref upstream_ref=""
-    if ! top_raw="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" rev-parse --show-toplevel 2>&1 && printf x)"; then
+    if ! top_raw="$(_up_git rev-parse --show-toplevel 2>&1 && printf x)"; then
       print_err "Failed to inspect Git checkout at $repo_dir:"; printf '%s\n' "$top_raw" >&2; return 1
     fi
     phys_dir top_dir "${top_raw%$'\nx'}" || return 1
     if [[ "$top_dir" != "$repo_dir" ]]; then
       print_err "Failed to verify Git checkout root at $repo_dir (resolved to $top_dir)."; return 1
     fi
-    if ! git_status="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" status --porcelain --untracked-files=normal 2>&1)"; then
+    if ! git_status="$(_up_git status --porcelain --untracked-files=normal 2>&1)"; then
       print_err "Failed to inspect Git status in $repo_dir:"; printf '%s\n' "$git_status" >&2; return 1
     fi
     if [[ -n "$git_status" ]]; then
@@ -71,17 +73,15 @@ cmd_update() {
       print_err "Commit or stash them, or rerun with: dot/bin/dot update $profile --skip-pull$target_flag"; return 1
     fi
 
-    branch_ref="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" symbolic-ref -q HEAD 2>/dev/null || true)"
-    if [[ -n "$branch_ref" ]]; then
-      upstream_ref="$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
-    fi
+    branch_ref="$(_up_git symbolic-ref -q HEAD 2>/dev/null || true)"
+    [[ -n "$branch_ref" ]] && upstream_ref="$(_up_git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null || true)"
 
     if [[ -z "$branch_ref" || -z "$upstream_ref" ]]; then
       print_warn "Detached HEAD or no upstream tracking branch; skipping pull and refreshing local checkout"
     elif ((dry_run)); then
-      if ! GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" merge-base --is-ancestor "$upstream_ref" HEAD 2>/dev/null \
-        && GIT_OPTIONAL_LOCKS=0 git -C "$repo_dir" merge-base --is-ancestor HEAD "$upstream_ref" 2>/dev/null; then
-        _check_ignored_incoming_collisions "$repo_dir" "$upstream_ref" "$cmd_tmp" || return 1
+      if ! _up_git merge-base --is-ancestor "$upstream_ref" HEAD 2>/dev/null \
+        && _up_git merge-base --is-ancestor HEAD "$upstream_ref" 2>/dev/null; then
+        _check_ignored_incoming_collisions "$upstream_ref" "$cmd_tmp" || return 1
       fi
       print_plan "Would run: git -C $repo_dir fetch && git -C $repo_dir merge --ff-only $upstream_ref"
     else
@@ -93,11 +93,8 @@ cmd_update() {
       print_step "Updating dotfiles checkout (fast-forward from $upstream_ref)"
 
       if [[ "$up_remote" != "." ]]; then
-        if [[ -n "$up_remote" && -n "$up_merge" ]]; then
-          fetch_args=(-- "$up_remote" "$up_merge"); merge_target="FETCH_HEAD"
-        elif [[ -n "$up_remote" ]]; then
-          fetch_args=(-- "$up_remote")
-        fi
+        if [[ -n "$up_remote" && -n "$up_merge" ]]; then fetch_args=(-- "$up_remote" "$up_merge"); merge_target="FETCH_HEAD"
+        elif [[ -n "$up_remote" ]]; then fetch_args=(-- "$up_remote"); fi
         if ! git -C "$repo_dir" fetch "${fetch_args[@]+"${fetch_args[@]}"}"; then
           print_err "git fetch failed (remote unreachable or upstream ref deleted). Resolve Git state or rerun with --skip-pull."; return 1
         fi
@@ -106,7 +103,7 @@ cmd_update() {
       if git -C "$repo_dir" merge-base --is-ancestor "$merge_target" HEAD 2>/dev/null; then
         print_ok "Checkout already up to date (${old_head:0:7})"
       elif git -C "$repo_dir" merge-base --is-ancestor HEAD "$merge_target" 2>/dev/null; then
-        _check_ignored_incoming_collisions "$repo_dir" "$merge_target" "$cmd_tmp" || return 1
+        _check_ignored_incoming_collisions "$merge_target" "$cmd_tmp" || return 1
         if ! git -C "$repo_dir" merge --no-overwrite-ignore --ff-only "$merge_target"; then
           print_err "git merge --ff-only failed. Resolve Git state or rerun with --skip-pull."; return 1
         fi

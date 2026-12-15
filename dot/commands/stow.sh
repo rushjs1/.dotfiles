@@ -30,15 +30,12 @@ cmd_stow() {
   resolve_target "$target_arg" || return $?
 
   dot_mktemp_dir stow || return 1
-  local cmd_tmp="$_DOT_CMD_TMP" backup_dir="" client_before_unlink=0 installed_ev conflict kind
+  local cmd_tmp="$_DOT_CMD_TMP" backup_dir="" installed_ev conflict
   local all_msgs hard_kinds hard_msgs backup_kinds backup_rels
 
   if [[ "$action" == "unstow" ]]; then
-    client_before_unlink="$(dot_inspect verified-client "$repo_dir" "$target")" || return $?
-    for kind in cfg skills; do
-      dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 0 "$dry_run" "$client_before_unlink" || return $?
-    done
-    return 0
+    dot_inspect remove-owned "$repo_dir" "$target" "$profile" 0 "$dry_run"
+    return $?
   fi
 
   if ! command -v stow >/dev/null 2>&1; then
@@ -51,14 +48,14 @@ cmd_stow() {
     }
     installed_ev="$(dot_inspect profile "$repo_dir" "$target")" || return 1
     if [[ "$installed_ev" == "mixed" ]]; then
-      print_err "Mixed profile links detected in $target (both client and full/omarchy links exist)."
-      print_err "Unstow one profile first before restowing with --backup-conflicts."
+      print_err "Mixed profile links detected in $target (both client and full/omarchy links exist)." \
+        "Unstow one profile first before restowing with --backup-conflicts."
       return 1
     fi
     conflict="$(installed_profile_conflict "$profile" "$installed_ev")"
     if [[ -n "$conflict" ]]; then
-      print_err "Target $target currently has $conflict links installed."
-      print_err "Run dot/bin/dot unstow $conflict$target_flag before restowing $profile."
+      print_err "Target $target currently has $conflict links installed." \
+        "Run dot/bin/dot unstow $conflict$target_flag before restowing $profile."
       return 1
     fi
   fi
@@ -85,15 +82,12 @@ cmd_stow() {
     return 0
   fi
 
-  client_before_unlink="$(dot_inspect verified-client "$repo_dir" "$target")" || return $?
-  for kind in cfg skills; do
-    dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 1 1 "$client_before_unlink" >"$cmd_tmp/pruned_$kind" || return $?
-  done
+  dot_inspect remove-owned "$repo_dir" "$target" "$profile" 1 1 >"$cmd_tmp/pruned" || return $?
 
   if ((dry_run)); then
     if [[ ${#backup_rels[@]} -gt 0 ]]; then print_backup_plan "$target" restow-conflicts; fi
-    cat "$cmd_tmp/pruned_cfg" "$cmd_tmp/pruned_skills"
-    if [[ -s "$cmd_tmp/pruned_cfg" || ${#backup_rels[@]} -gt 0 ]]; then
+    cat "$cmd_tmp/pruned"
+    if [[ ${#backup_rels[@]} -gt 0 ]] || grep -qEv '^PRUNE: (\.agents|\.claude|\.gemini/config|\.pi/agent)/skills/' "$cmd_tmp/pruned" 2>/dev/null; then
       dot_inspect prospective "$repo_dir" "$target" "$profile" || return $?
     else
       _stow_link "$repo_dir" "$target" "$profile" 1 "$cmd_tmp" "${packages[@]}" || return $?
@@ -104,9 +98,7 @@ cmd_stow() {
   if [[ ${#backup_rels[@]} -gt 0 ]]; then
     backup_conflict_paths "$repo_dir" "$target" "$profile" restow-conflicts || return 1
   fi
-  for kind in cfg skills; do
-    dot_inspect remove-owned "$repo_dir" "$target" "$profile" "$kind" 1 0 "$client_before_unlink" || return $?
-  done
+  dot_inspect remove-owned "$repo_dir" "$target" "$profile" 1 0 || return $?
   _stow_link "$repo_dir" "$target" "$profile" 0 "$cmd_tmp" "${packages[@]}" || {
     local link_rc=$?
     if [[ -n "$backup_dir" ]]; then print_err "Linking failed; backed-up files remain preserved in $backup_dir"; fi

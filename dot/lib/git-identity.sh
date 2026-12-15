@@ -4,37 +4,29 @@
 
 _git_check_fragment() {
   local f="$1"
-  if [[ -L "$f" ]]; then
-    print_warn "Refusing to use symlinked identity fragment $f; configure Git identity manually"; return 2
-  elif [[ -e "$f" && ! -f "$f" ]]; then
-    print_warn "$f exists and is not a regular file; configure Git identity manually"; return 2
-  elif [[ ! -f "$f" ]]; then
-    return 0
-  elif [[ ! -r "$f" ]]; then
-    print_warn "Existing identity fragment $f is not readable; configure Git identity manually"; return 2
-  elif ! command -v git >/dev/null 2>&1; then
-    print_warn "Cannot validate existing identity fragment $f without git; install git or configure ~/.gitconfig manually"; return 2
-  elif ! git config --file "$f" --list >/dev/null 2>&1; then
-    print_warn "Existing identity fragment $f has invalid Git syntax; fix it before configuring ~/.gitconfig"; return 2
+  if [[ -L "$f" ]]; then print_warn "Refusing to use symlinked identity fragment $f; configure Git identity manually"; return 2
+  elif [[ -e "$f" && ! -f "$f" ]]; then print_warn "$f exists and is not a regular file; configure Git identity manually"; return 2
+  elif [[ ! -f "$f" ]]; then return 0
+  elif [[ ! -r "$f" ]]; then print_warn "Existing identity fragment $f is not readable; configure Git identity manually"; return 2
+  elif ! command -v git >/dev/null 2>&1; then print_warn "Cannot validate existing identity fragment $f without git; install git or configure ~/.gitconfig manually"; return 2
+  elif ! git config --file "$f" --list >/dev/null 2>&1; then print_warn "Existing identity fragment $f has invalid Git syntax; fix it before configuring ~/.gitconfig"; return 2
   fi
   return 1
 }
 
-_git_quote() { perl -e 'my $s=$ARGV[0]; $s=~s/\\/\\\\/g; $s=~s/"/\\"/g; print "\"$s\""' -- "$1"; }
-
-_git_fill_fragment() {
-  local qn qe
-  if command -v git >/dev/null 2>&1; then
-    git config --file "$1" user.name "$2" && git config --file "$1" user.email "$3"
-  else
-    qn="$(_git_quote "$2")" && qe="$(_git_quote "$3")" && printf '[user]\n\tname = %s\n\temail = %s\n' "$qn" "$qe" >"$1"
-  fi
-}
-
 _git_write_fragment() {
-  local target="$1" dest="$2" tmp_f
+  local target="$1" dest="$2" name="$3" email="$4" tmp_f
   tmp_f="$(mktemp "$target/.config/git/.dot-id.XXXXXX")" || return 1
-  chmod 600 "$tmp_f" && _git_fill_fragment "$tmp_f" "$3" "$4" && mv -- "$tmp_f" "$dest" && return 0
+  if chmod 600 "$tmp_f" && {
+    if command -v git >/dev/null 2>&1; then
+      git config --file "$tmp_f" user.name "$name" && git config --file "$tmp_f" user.email "$email"
+    else
+      perl -e 'for (@ARGV) { s/\\/\\\\/g; s/"/\\"/g } printf "[user]\n\tname = \"%s\"\n\temail = \"%s\"\n", @ARGV' \
+        -- "$name" "$email" >"$tmp_f"
+    fi
+  } && mv -- "$tmp_f" "$dest"; then
+    return 0
+  fi
   rm -f -- "$tmp_f"; return 1
 }
 
