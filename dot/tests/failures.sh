@@ -65,11 +65,7 @@ check ! -L "$home/$rel"
 check -L "$home"/.dotfiles-backups/*/"$rel"
 
 new_home unreadable .config/nvim/locked
-(
-  trap 'chmod 700 "$home/.config/nvim/locked"' EXIT
-  chmod 000 "$home/.config/nvim/locked"
-  expect 1 "$dot" migrate --target "$home"
-)
+with_mode 000 "$home/.config/nvim/locked" expect 1 "$dot" migrate --target "$home"
 for parent in .gemini/config .config/hypr; do
   case "$parent" in
     .gemini/config) file=skills/handoffs; source_path=skills/handoffs ;;
@@ -78,11 +74,7 @@ for parent in .gemini/config .config/hypr; do
   new_home "locked-${parent##*/}" "$parent" .gemini/config/skills
   ln -s "$repo_dir/.zshrc" "$home/.zshrc"
   ln -s "$repo_dir/$source_path" "$home/$parent/$file"
-  (
-    trap 'chmod 700 "$home/$parent"' EXIT
-    chmod 000 "$home/$parent"
-    expect 1 "$dot" migrate --apply --target "$home"
-  )
+  with_mode 000 "$home/$parent" expect 1 "$dot" migrate --apply --target "$home"
   [[ -L "$home/.zshrc" && -L "$home/$parent/$file" && ! -d "$home/.dotfiles-backups" ]] || exit 1
 done
 

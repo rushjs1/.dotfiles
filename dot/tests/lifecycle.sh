@@ -285,12 +285,8 @@ echo zsh > "$sample/home/full/.zshrc"
 echo '# api' > "$sample/skills/api/SKILL.md"
 new_home restow-unreadable-skill
 "$sample_dot" stow personal --target "$home"
-(
-  trap 'chmod 700 "$sample/skills/api"' EXIT
-  chmod 000 "$sample/skills/api"
-  expect fail "$sample_dot" restow personal --target "$home"
-  check -L "$home/.agents/skills/api"
-)
+with_mode 000 "$sample/skills/api" expect fail "$sample_dot" restow personal --target "$home"
+check -L "$home/.agents/skills/api"
 new_home restow-gitignore
 echo local-gi > "$home/.gitignore"
 expect 0 "$sample_dot" restow personal --backup-conflicts --target "$home"
@@ -317,15 +313,11 @@ check ! -L "$home/.agents/skills/api"
 new_home init-unreadable-skill .agents/skills/handoffs
 echo '# local' > "$home/.agents/skills/handoffs/SKILL.md"
 ln -s "$sample/skills/api" "$home/.agents/skills/api"
-(
-  trap 'chmod 700 "$sample/skills/api"' EXIT
-  chmod 000 "$sample/skills/api"
-  cmd=("$sample_dot" init client --backup-conflicts --skip-packages --skip-git)
-  HOME="$home" PATH="$init_path" expect fail "${cmd[@]}" --dry-run
-  HOME="$home" PATH="$init_path" expect fail "${cmd[@]}"
-  check -f "$home/.agents/skills/handoffs/SKILL.md"
-  check ! -d "$home/.dotfiles-backups"
-)
+cmd=(env HOME="$home" PATH="$init_path" "$sample_dot" init client --backup-conflicts --skip-packages --skip-git)
+with_mode 000 "$sample/skills/api" expect fail "${cmd[@]}" --dry-run
+with_mode 000 "$sample/skills/api" expect fail "${cmd[@]}"
+check -f "$home/.agents/skills/handoffs/SKILL.md"
+check ! -d "$home/.dotfiles-backups"
 
 # With read permission alone, opendir succeeds but lstat still fails.
 for mode in 000 0400; do
@@ -334,12 +326,8 @@ for mode in 000 0400; do
   rm "$home/.config/ghostty/config"
   relative_link "$repo_dir/home/full/.config/ghostty/config" "$home/.config/ghostty/config"
   ln -s "$repo_dir/skills/api" "$home/.agents/skills/api"
-  (
-    trap 'chmod 700 "$home/.config/ghostty"' EXIT
-    chmod "$mode" "$home/.config/ghostty"
-    expect fail "$dot" restow client --target "$home"
-    check -L "$home/.agents/skills/api"
-  )
+  with_mode "$mode" "$home/.config/ghostty" expect fail "$dot" restow client --target "$home"
+  check -L "$home/.agents/skills/api"
 done
 
 for blocker in unreadable legacy full; do

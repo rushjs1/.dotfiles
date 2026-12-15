@@ -270,24 +270,19 @@ code='Library/Application Support/Code/User'
 for locked in "$code/locked" .dotfiles-backups; do
   new_home "export-unreadable-${locked##*/}" "$locked"
   printf 'keep-idea\n' > "$home/.ideavimrc"
-  (
-    trap 'chmod 700 "$home/$locked"' EXIT
-    chmod 000 "$home/$locked"
-    if [[ "$locked" == .dotfiles-backups ]]; then install_client 1 "$client" --dry-run --backup-conflicts
-    else install_client fail "$client" --backup-conflicts; fi
-  )
+  if [[ "$locked" == .dotfiles-backups ]]; then
+    with_mode 000 "$home/$locked" install_client 1 "$client" --dry-run --backup-conflicts
+  else
+    with_mode 000 "$home/$locked" install_client fail "$client" --backup-conflicts
+  fi
   check "$(cat "$home/.ideavimrc")" = keep-idea
   if [[ "$locked" != .dotfiles-backups ]]; then check ! -d "$home/.dotfiles-backups"; fi
 done
 new_home export-unrelated .config/unmanaged locked
 ln -s "$home/locked/secret" "$home/.config/unmanaged/locked-link"
 ln -s self-loop "$home/.config/unmanaged/self-loop"
-(
-  trap 'chmod 700 "$home/locked"' EXIT
-  chmod 000 "$home/locked"
-  install_client 0 "$client" --dry-run
-  install_client 0 "$client"
-)
+with_mode 000 "$home/locked" install_client 0 "$client" --dry-run
+with_mode 000 "$home/locked" install_client 0 "$client"
 for file in locked-link self-loop; do check -L "$home/.config/unmanaged/$file"; done
 
 new_home export-noncanonical

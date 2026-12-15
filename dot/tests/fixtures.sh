@@ -108,3 +108,11 @@ commit_all() {
   git -C "$1" add -A
   git -C "$1" -c user.name=t -c user.email=t@example.com commit -q -m "$2"
 }
+
+with_mode() {
+  local mode="$1" path="$2" rc=0; shift 2
+  chmod "$mode" "$path"
+  ( "$@" ) || rc=$?
+  chmod 700 "$path"
+  return "$rc"
+}
