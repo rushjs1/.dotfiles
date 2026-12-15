@@ -1,0 +1,35 @@
+onboarding = false
+
+[theme.custom]
+panel_bg = "#24273a"
+accent = "#c6a0f6"
+red = "#ed8796"
+green = "#a6da95"
+
+[terminal]
+default_shell = "/bin/zsh"
+
+[keys]
+prefix = "ctrl+space"
+settings = "prefix+shift+s"
+reload_config = "prefix+r"
+workspace_picker = "prefix+s"
+goto = "prefix+p"
+new_workspace = "prefix+w"
+previous_workspace = "prefix+["
+next_workspace = "prefix+]"
+new_tab = "prefix+t"
+previous_tab = "prefix+left"
+next_tab = "prefix+right"
+edit_scrollback = "prefix+b"
+split_horizontal = "prefix+h"
+toggle_sidebar = "prefix+e"
+
+[ui]
+sidebar_width = 32
+
+[ui.toast.herdr]
+position = "top-right"
+
+[experimental]
+pane_history = false

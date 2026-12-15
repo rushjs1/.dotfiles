@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+
+cmd_migrate() {
+  local apply=0 from_arg=""
+  local target_arg="$HOME" show_help=0
+  parse_options migrate "$@" || return $?
+  if ((show_help)); then dot_help migrate; return 0; fi
+  local repo_dir="$DOTFILES_DIR" target target_flag alt_target from_repo="$DOTFILES_DIR"
+  resolve_target "$target_arg" || return $?
+  if [[ -d "$from_arg" ]]; then
+    phys_dir from_repo "$from_arg" || return 1
+  elif [[ -n "$from_arg" ]]; then
+    [[ "$from_arg" == /* ]] || from_arg="$PWD/$from_arg"
+    from_repo="$(dot_inspect normalize "$from_arg" && printf x)" || return 1
+    from_repo="${from_repo%x}"
+  fi
+
+  dot_mktemp_dir migrate || return 1
+  local cmd_tmp="$_DOT_CMD_TMP"
+  dot_inspect migrate-scan "$repo_dir" "$target" "$from_repo" >"$cmd_tmp/scan" || return 1
+  local matches=() conflicts=() tag val
+  while read_fields tag val; do
+    if [[ "$tag" == "M" ]]; then matches+=("$val"); else conflicts+=("$val"); fi
+  done < "$cmd_tmp/scan"
+
+  if [[ ${#matches[@]} -eq 0 ]]; then
+    print_ok "No legacy dotfiles symlinks found in $target (source checkout: $from_repo)"
+  else
+    local backup_dir="" rel full link_text gc_tmp parent_dir skill_root dst
+    if ((apply)); then
+      make_backup_dir backup_dir "$target" stow-migration || return 1
+      print_step "Backing up legacy symlinks to $backup_dir"
+    else
+      print_plan "Dry run (pass --apply to back up and detach these legacy symlinks from $from_repo):"
+    fi
+
+    for rel in "${matches[@]}"; do
+      full="$target/$rel"; link_text="$(readlink "$full")"
+      skill_root=""
+      case "$rel" in
+        .agents/skills/*|.claude/skills/*|.gemini/config/skills/*|.pi/agent/skills/*)
+          skill_root="$target/${rel%%/skills/*}/skills" ;;
+      esac
+      if [[ -d "$full" && -z "$skill_root" ]]; then
+        print_info "Note: $rel is a folded directory symlink -> $link_text (check for untracked app files in source)"
+      fi
+      if ((apply)); then
+        dst="$backup_dir/$rel"
+        mkdir -p -- "${dst%/*}" || return 1
+        if [[ "$rel" == ".gitconfig" ]]; then
+          gc_tmp="$(mktemp "$target/.gitconfig.migrate.XXXXXX")" || return 1
+          if [[ -r "$full" ]]; then
+            cat "$full" > "$gc_tmp"
+          else
+            {
+              printf '[core]\n\teditor = nvim\n'
+              if [[ -f "$target/.gitconfig.work.local" ]]; then printf '\n[include]\n\tpath = ~/.gitconfig.work.local\n'; fi
+            } > "$gc_tmp"
+            print_err "Warning: $rel was dangling after upgrade; materialized local .gitconfig preserving existing ~/.gitconfig.work.local include when present."
+          fi
+          mv -- "$full" "$dst" || { rm -f -- "$gc_tmp"; return 1; }
+          mv -- "$gc_tmp" "$full" || return 1
+          printf 'MIGRATED (materialized local file): %s (backup: %s)\n' "$rel" "$dst"
+        else
+          mv -- "$full" "$dst"
+          printf 'DETACHED: %s -> %s (backup: %s)\n' "$rel" "$link_text" "$dst"
+          parent_dir="${full%/*}"
+          while [[ -n "$skill_root" && "$parent_dir" == "$skill_root/"* ]]; do
+            rmdir -- "$parent_dir" 2>/dev/null || break
+            parent_dir="${parent_dir%/*}"
+          done
+        fi
+      elif [[ "$rel" == ".gitconfig" ]]; then
+        printf 'WOULD MATERIALIZE LOCAL FILE AND BACK UP SYMLINK: %s -> %s\n' "$rel" "$link_text"
+      else
+        printf 'WOULD BACK UP AND DETACH: %s -> %s\n' "$rel" "$link_text"
+      fi
+    done
+  fi
+
+  if [[ ${#conflicts[@]} -gt 0 ]]; then
+    printf '\nManual review required (left untouched):\n'
+    printf '  %s\n' "${conflicts[@]}"
+  fi
+}

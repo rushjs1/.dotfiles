@@ -1,0 +1,28 @@
+# Command-line tools
+brew "colima"
+brew "fzf"
+brew "gh"
+brew "lazydocker"
+brew "lazygit"
+brew "neovim"
+brew "ripgrep"
+brew "stow"
+
+# Language tooling
+brew "composer"
+brew "php"
+brew "tree-sitter-cli"
+
+
+# Databases
+brew "mysql"
+brew "sqlite"
+
+# macOS applications and fonts
+cask "font-meslo-lg-nerd-font"
+cask "iterm2"
+cask "wezterm"
+
+# Shell
+brew "zsh-autosuggestions"
+brew "zsh-syntax-highlighting"

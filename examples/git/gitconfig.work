@@ -1,0 +1,3 @@
+[include]
+	path = ~/.config/dotfiles/git.inc
+	path = ~/.config/git/work.inc

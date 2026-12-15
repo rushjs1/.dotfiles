@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Main entrypoint for the dot CLI: resolves the repo, loads every module under
+# dot/lib and dot/commands, and dispatches to the matching cmd_* function.
+
+_p="$(perl -MCwd=abs_path -e 'print abs_path($ARGV[0]), "x"' -- "${BASH_SOURCE[0]}")"; _p="${_p%x}"
+DOT_ROOT="${_p%/bin/*}"; DOTFILES_DIR="${DOT_ROOT%/*}"
+for _p in "$DOT_ROOT"/lib/*.sh "$DOT_ROOT"/commands/*.sh; do source "$_p"; done
+unset _p
+
+dot_main() {
+  local invoked="${0##*/}" cmd=""
+  case "$invoked" in
+    dot-init|dot-update|dot-doctor|dot-migrate|dot-export) set -- "${invoked#dot-}" "$@" ;;
+  esac
+  if [[ $# -eq 0 ]]; then dot_usage >&2; return 2; fi
+  cmd="$1"; shift
+
+  case "$cmd" in
+    help|--help|-h)                    dot_help "$@" ;;
+    stow|restow|unstow)                cmd_stow "$cmd" "$@" ;;
+    init|update|doctor|migrate|export) "cmd_$cmd" "$@" ;;
+    *) print_err "Unknown command: $cmd"; dot_usage >&2; return 2 ;;
+  esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+  dot_main "$@"
+fi
