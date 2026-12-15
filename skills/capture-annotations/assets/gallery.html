@@ -13,6 +13,9 @@
   }
   nav, button, nav a, .label, .note header { display: flex; align-items: center; }
   nav {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     justify-content: center;
     flex-wrap: wrap;
     gap: 8px;
@@ -91,11 +94,12 @@
   }
   .pin b { position: absolute; left: -22px; top: -22px; }
   .clean .pin, .export nav { display: none; }
-  .export article { width: calc(var(--width) + 400px); max-width: none; }
+  .actual main { overflow-x: auto; }
+  .export article, .actual article { width: calc(var(--width) + 400px); max-width: none; }
   @media (max-width: 760px) {
-    body:not(.export) article { display: block; max-width: none; }
-    body:not(.export) figure { max-width: var(--width); margin: 24px auto; }
-    body:not(.export) main { padding: 0 24px; }
+    body:not(.export, .actual) article { display: block; max-width: none; }
+    body:not(.export, .actual) figure { max-width: var(--width); margin: 24px auto; }
+    body:not(.export, .actual) main { padding: 0 24px; }
   }
 </style>
 <nav aria-label="Screenshot navigation">
@@ -103,8 +107,9 @@
   <output></output>
   <button id="next" aria-label="Next screenshot">→</button>
   <button id="toggle" aria-pressed="true">Hide pins</button>
-  <a id="original">Original</a>
-  <a id="png">Annotated PNG</a>
+  <button id="zoom" aria-pressed="false">Actual size</button>
+  <a id="original" download>↓ Original</a>
+  <a id="png" download>↓ Annotated PNG</a>
   <a id="editor">Open in VS Code</a>
 </nav>
 <main>
@@ -126,15 +131,20 @@
   </section>
 </template>
 <script>
-  const { title, frames, editor } = REVIEW_DATA;
+  const { title, frames, exporting, editor, folder } = REVIEW_DATA;
   const get = selector => document.querySelector(selector);
   const image = get("img");
   let current = 0;
   document.title = title;
-  const exporting = location.search === "?export";
   document.body.classList.toggle("export", exporting);
-  if (editor === "cursor") get("#editor").textContent = "Open in Cursor";
-  if (location.protocol !== "file:") get("#editor").remove();
+  // A downloaded copy of the HTML may have no screenshot folder beside it.
+  if (editor && location.protocol === "file:" &&
+      decodeURIComponent(location.pathname.split("/").at(-2)) === folder) {
+    if (editor === "cursor") get("#editor").textContent = "Open in Cursor";
+    get("#editor").href = editor + "://file" + new URL(".", location.href).pathname;
+  } else {
+    get("#editor").remove();
+  }
   get(".label").textContent = title;
 
   async function show(index) {
@@ -145,9 +155,13 @@
     get("article").style.setProperty("--ratio", frame.width / frame.height);
     get("h1").textContent = frame.state;
     get("#meta").textContent = `${frame.revision} · ${frame.width} × ${frame.height}`;
-    get("#png").href = frame.file;
-    if (get("#editor")) get("#editor").href = editor + "://file" + get("#png").pathname;
-    get("#original").href = image.src = "originals/" + frame.file;
+    image.src = frame.original;
+    if (!exporting) {
+      get("#original").href = frame.original;
+      get("#original").download = "original-" + frame.file;
+      get("#png").href = frame.annotated;
+      get("#png").download = frame.file;
+    }
     image.alt = frame.state + " · " + frame.revision;
     get("figure").replaceChildren(image);
     get("#notes").replaceChildren();
@@ -174,11 +188,18 @@
       get("figure").append(pin);
     });
     if (exporting) await image.decode();
-    else history.replaceState(null, "", "#" + (current + 1));
+    else if (window.origin !== "null" || location.protocol === "file:") {
+      history.replaceState(null, "", "#" + (current + 1));
+    }
   }
 
   get("#prev").onclick = () => show(current - 1);
   get("#next").onclick = () => show(current + 1);
+  get("#zoom").onclick = event => {
+    const actual = document.body.classList.toggle("actual");
+    event.currentTarget.textContent = actual ? "Fit to window" : "Actual size";
+    event.currentTarget.setAttribute("aria-pressed", String(actual));
+  };
   get("#toggle").onclick = event => {
     const clean = document.body.classList.toggle("clean");
     event.currentTarget.textContent = clean ? "Show pins" : "Hide pins";

@@ -1,6 +1,8 @@
 """Capture real Playwright viewports and render review notes in a separate page."""
 
 import json
+import shlex
+from base64 import b64encode
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
@@ -8,6 +10,25 @@ from tempfile import mkdtemp
 from urllib.parse import quote
 
 from playwright.sync_api import Browser, Locator, Page
+
+
+def png_url(png):
+    return "data:image/png;base64," + b64encode(png).decode("ascii")
+
+
+def gallery_html(title, frames, *, exporting=False, editor=None, folder=None):
+    template = Path(__file__).resolve().parents[1] / "assets" / "gallery.html"
+    data = json.dumps(
+        {
+            "title": title,
+            "frames": frames,
+            "exporting": exporting,
+            "editor": editor,
+            "folder": folder,
+        }
+    )
+    # A label from a PR may contain an HTML closing script tag.
+    return template.read_text(encoding="utf-8").replace("REVIEW_DATA", data.replace("<", r"\u003c"))
 
 
 @dataclass
@@ -80,32 +101,37 @@ class Review:
         """Use the same layout for offline browsing and standalone PNGs."""
         if not self.frames:
             raise ValueError("No screenshots captured.")
-        template = Path(__file__).resolve().parents[1] / "assets" / "gallery.html"
-        editor = "cursor" if not which("code") and which("cursor") else "vscode"
-        data = json.dumps({"title": self.title, "frames": self.frames, "editor": editor})
-        # A label from a PR may contain an HTML closing script tag.
-        html = template.read_text(encoding="utf-8").replace(
-            "REVIEW_DATA", data.replace("<", r"\u003c")
-        )
-        gallery = self.directory / "index.html"
-        gallery.write_text(html, encoding="utf-8")
+        # A remote preview may serve index.html alone, without its sibling PNGs.
+        frames = []
+        for frame in self.frames:
+            original = self.directory / "originals" / frame["file"]
+            frames.append({**frame, "original": png_url(original.read_bytes())})
 
         renderer = browser.new_page(device_scale_factor=1)
         try:
-            renderer.goto(gallery.as_uri() + "?export")
+            renderer.set_content(gallery_html(self.title, frames, exporting=True))
             article = renderer.locator("article")
-            for index, frame in enumerate(self.frames):
+            for index, frame in enumerate(frames):
                 renderer.evaluate("index => show(index)", index)
                 size = article.evaluate("el => ({width: el.offsetWidth, height: el.offsetHeight})")
                 renderer.set_viewport_size(size)
                 path = self.directory / frame["file"]
-                article.screenshot(path=path)
+                frame["annotated"] = png_url(article.screenshot(path=path))
                 print(f"{frame['state']} · {frame['revision']}  {path}")
         finally:
             renderer.close()
 
-        print(f"Gallery  {gallery}")
-        print(f"VS Code  vscode://file{quote(str(self.directory))}")
-        if editor == "cursor":
-            print(f"Cursor   cursor://file{quote(str(self.directory))}")
+        editor = None
+        if which("code"):
+            editor = "vscode"
+        elif which("cursor"):
+            editor = "cursor"
+        gallery = self.directory / "index.html"
+        html = gallery_html(self.title, frames, editor=editor, folder=self.directory.name)
+        gallery.write_text(html, encoding="utf-8")
+        print(f"Portable gallery  {gallery}")
+        if editor:
+            command = "code" if editor == "vscode" else "cursor"
+            print(f"Capture machine only · terminal  {command} {shlex.quote(str(self.directory))}")
+            print(f"Capture machine only · link  {editor}://file{quote(str(self.directory))}/")
         return gallery

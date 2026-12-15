@@ -58,6 +58,10 @@ Use one `Note(kind, target, text, source)` per point. The target is a unique sel
 
 ## Hand back the evidence
 
-Each run creates a private folder under `~/.local/share/capture-annotations/`. Pass `directory=...` to `Review` to choose a new output directory. Link the absolute `index.html` path and the printed folder URI for the reviewer's editor. The gallery works offline with ← and → and a pin toggle. It offers VS Code by default and Cursor when only its CLI is present. Numbered PNGs open directly in an editor. Unmarked captures are in `originals/`.
+Each run creates a private folder under `~/.local/share/capture-annotations/`. Pass `directory=...` to `Review` to choose a new output directory.
+
+Lead with a link to the absolute `index.html` path. It embeds the originals and annotated PNGs so the reviewer can preview or save just that file on another device. Use ← and → to browse, toggle pins or choose Actual size. The numbered PNGs and `originals/` folder remain available on the capture machine.
+
+Offer the printed editor link only when the reviewer is on the capture machine. For a terminal, give the printed `code` or `cursor` command. With a remote or unknown viewer, use the portable gallery and omit machine-local editor links. If asked for Remote SSH, use the reviewer's configured SSH alias.
 
 Give a short tour of intentional changes separately from findings. Beside each visual finding, link its exact annotated PNG and cite the pin number, affected viewport, source line and reproduction steps. Link the matching baseline when available. Keep the artifacts local unless sharing is explicitly requested. Stop any servers you started.
