@@ -24,7 +24,9 @@ class ReviewTest(TestCase):
                 page.set_viewport_size({"width": width, "height": height})
                 review.capture(page, "Cart", "Head", Note("Added", "button", "Checkout"))
             page.set_viewport_size({"width": 390, "height": 320})
-            review.capture(page, "Details", "Head", Note("Context", "button", "Details " * 150))
+            review.capture(
+                page, "Header " * 8, "Base", Note("Added", "button", "Details " * 150, "file:42")
+            )
 
             gallery = review.save(browser)
 
@@ -38,6 +40,15 @@ class ReviewTest(TestCase):
             width, height = dimensions("04.png")
             self.assertEqual(width, 790)
             self.assertGreater(height, 368)
+            page.goto(gallery.as_uri() + "#4")
+            page.locator("#zoom").click()
+            page.locator("img").evaluate("img => img.decode()")
+            self.assertEqual(
+                height,
+                page.locator("article").evaluate(
+                    "el => Math.ceil(el.getBoundingClientRect().height)"
+                ),
+            )
 
             previous = gallery.read_bytes()
             files = set(gallery.parent.iterdir())

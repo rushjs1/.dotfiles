@@ -189,8 +189,9 @@
     });
     if (exporting) {
       await image.decode();
-      const article = get("article");
-      return { width: article.offsetWidth, height: article.offsetHeight };
+      // A wrapped heading can leave the last row of pixels partially filled.
+      const { width, height } = get("article").getBoundingClientRect();
+      return { width: Math.ceil(width), height: Math.ceil(height) };
     }
     if (window.origin !== "null" || location.protocol === "file:") {
       history.replaceState(null, "", "#" + (current + 1));
