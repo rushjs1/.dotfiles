@@ -36,7 +36,9 @@ Done when the command exits and stdout ends with the report path.
 
 ## 4. Read and report
 
-Open `report.html`. It opens with the same verdict, reason and fixes as stdout. Each state lists every difference with its selector, design value, rendered value and fix, next to the reference, the render, a changed-pixel overlay, magnified changes and the browser recording. Compare the overlay with the reference before tying a visual-only difference to a CSS rule. Name the component or stylesheet you confirmed in each fix.
+Link `report.html` for remote review. The file includes the images, browser recordings, and downloadable JSON and Markdown reports. Click an image to see it at its original size. Click again to collapse it.
+
+The report starts with the same verdict, reason and fixes as stdout. Each state lists every difference with its selector, design value, rendered value and fix. Compare the overlay with the reference before tying a visual-only difference to a CSS rule. Name the component or stylesheet you confirmed in each fix.
 
 Done when the reply opens with the verdict and every finding has a fix and a link to its evidence.
 
