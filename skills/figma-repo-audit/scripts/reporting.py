@@ -1,8 +1,8 @@
 """Render the same verdict and evidence in Markdown, HTML and JSON."""
 
+import base64
 import html
 import json
-
 
 LABELS = {
     "x": "horizontal position",
@@ -193,6 +193,20 @@ def table(columns, rows, anchors=None):
         + "</tr></thead><tbody>"
         + "".join(body)
         + "</tbody></table></div>"
+    )
+
+
+def data_url(path, mime):
+    payload = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{payload}"
+
+
+def image_figure(path, caption):
+    src = data_url(path, "image/png")
+    label = esc(caption)
+    return (
+        f'<figure><details><summary><img loading=lazy src="{src}" alt="{label}">'
+        f"</summary></details><figcaption>{label}</figcaption></figure>"
     )
 
 
@@ -430,9 +444,7 @@ def write_reports(folder, r):
         ):
             if (folder / relative / img).is_file():
                 rel = f"{relative}/{img}"
-                imgs.append(
-                    f'<figure><a href="{rel}"><img loading=lazy src="{rel}" alt="{caption}"></a><figcaption>{caption}</figcaption></figure>'
-                )
+                imgs.append(image_figure(folder / rel, caption))
                 out.append(f"[{caption}]({rel})")
         if imgs:
             detail += ["<div class=gallery>" + "".join(imgs) + "</div>"]
@@ -446,15 +458,14 @@ def write_reports(folder, r):
                     (f"Layer {z['node']} · " if "node" in z else "")
                     + f"{z['pixels']} changed {plural(z['pixels'], 'pixel')} · frame bounds {z['box']}"
                 )
-                detail.append(
-                    f'<figure><a href="{rel}"><img loading=lazy src="{rel}" alt="{esc(caption)}"></a><figcaption>{esc(caption)}</figcaption></figure>'
-                )
+                detail.append(image_figure(folder / rel, caption))
                 out.append(f"[{md(caption)}]({rel})")
             detail += ["</div>"]
         if (folder / relative / "browser.webm").is_file():
             rel = f"{relative}/browser.webm"
+            src = data_url(folder / rel, "video/webm")
             detail += [
-                f'<details><summary>Browser recording</summary><video controls preload=metadata src="{rel}"></video></details>'
+                f'<details><summary>Browser recording</summary><video controls preload=metadata src="{src}"></video></details>'
             ]
             out += [f"[Browser recording]({rel})"]
         areas = c.get("exact", {}).get("areas", [])
@@ -476,10 +487,25 @@ def write_reports(folder, r):
             ] + [f"| {md(box)} | {n} |" for box, n in rows]
         body += detail + ["</section>"]
         out += [""]
-    body += [
-        '<footer><a href="report.json">Machine-readable evidence</a> · <a href="report.md">Markdown report</a></footer>'
-    ]
+    (folder / "report.md").write_text("\n".join(out) + "\n", encoding="utf-8")
+    (folder / "report.json").write_text(
+        json.dumps(r, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    json_url = data_url(folder / "report.json", "application/json")
+    md_url = data_url(folder / "report.md", "text/markdown")
+    body.append(
+        f'<footer><a download="report.json" href="{json_url}">Machine-readable evidence</a> · '
+        f'<a download="report.md" href="{md_url}">Markdown report</a></footer>'
+    )
     css = """*{box-sizing:border-box}body{margin:0 auto;max-width:1260px;padding:36px clamp(16px,4vw,56px);font:16px/1.5 system-ui,sans-serif;color:#202c37;background:#fafbf9}h1{font-size:clamp(44px,7vw,76px);margin:0;line-height:1.03}h2{font-size:22px;margin:22px 0 6px}.fail{color:#a12c24}.pass{color:#116342}.lead{font-size:20px;margin:.5em 0}.mono,code{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px;background:white;margin:8px 0}td,th{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid #cbd6d7;overflow-wrap:anywhere}th{background:#edf2f0}section{border-top:2px solid #cbd6d7;margin-top:27px}.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:12px;margin:18px 0}figure{margin:0}figure img{width:100%;height:200px;object-fit:contain;object-position:top left;background:#f1f2f2;border:1px solid #d6dfdf}figcaption{font-size:14px}video{max-width:100%;max-height:520px}summary{cursor:pointer;font-weight:600}details{margin:12px 0}footer{margin-top:28px}a{color:#145174}"""
+    css += (
+        "figure details{margin:0}"
+        "figure summary{display:block;cursor:zoom-in}"
+        "figure:has(details[open]){grid-column:1/-1;overflow:auto}"
+        "figure details[open] summary{cursor:zoom-out}"
+        "figure details[open] img{width:auto;height:auto}"
+    )
     (folder / "report.html").write_text(
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'
         + code
@@ -488,10 +514,5 @@ def write_reports(folder, r):
         + "</style><main>"
         + "".join(body)
         + "</main></html>",
-        encoding="utf-8",
-    )
-    (folder / "report.md").write_text("\n".join(out) + "\n", encoding="utf-8")
-    (folder / "report.json").write_text(
-        json.dumps(r, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
