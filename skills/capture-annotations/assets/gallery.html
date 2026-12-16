@@ -131,7 +131,7 @@
   </section>
 </template>
 <script>
-  const { title, frames, exporting, editor, folder } = REVIEW_DATA;
+  const [{ title, exporting = false, editor, folder }, frames] = REVIEW_DATA;
   const get = selector => document.querySelector(selector);
   const image = get("img");
   let current = 0;
@@ -147,7 +147,7 @@
   }
   get(".label").textContent = title;
 
-  async function show(index) {
+  async function show(index, src) {
     current = (index + frames.length) % frames.length;
     const frame = frames[current];
     get("output").textContent = `${current + 1} / ${frames.length}`;
@@ -155,7 +155,7 @@
     get("article").style.setProperty("--ratio", frame.width / frame.height);
     get("h1").textContent = frame.state;
     get("#meta").textContent = `${frame.revision} · ${frame.width} × ${frame.height}`;
-    image.src = frame.original;
+    image.src = src ?? frame.original;
     if (!exporting) {
       get("#original").href = frame.original;
       get("#original").download = "original-" + frame.file;
@@ -187,8 +187,12 @@
       pin.append(item.querySelector("b").cloneNode(true));
       get("figure").append(pin);
     });
-    if (exporting) await image.decode();
-    else if (window.origin !== "null" || location.protocol === "file:") {
+    if (exporting) {
+      await image.decode();
+      const article = get("article");
+      return { width: article.offsetWidth, height: article.offsetHeight };
+    }
+    if (window.origin !== "null" || location.protocol === "file:") {
       history.replaceState(null, "", "#" + (current + 1));
     }
   }

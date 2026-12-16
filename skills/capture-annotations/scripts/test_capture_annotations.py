@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from shlex import quote
+from struct import unpack
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 from unittest.mock import patch
@@ -13,6 +14,41 @@ from playwright.sync_api import sync_playwright
 
 
 class ReviewTest(TestCase):
+    def test_export_sizes_and_interrupted_save(self):
+        with TemporaryDirectory() as tmp, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.set_content("<button>Checkout</button>")
+            review = Review("Cart", directory=Path(tmp) / "review")
+            for width, height in [(1440, 900), (390, 844), (390, 844)]:
+                page.set_viewport_size({"width": width, "height": height})
+                review.capture(page, "Cart", "Head", Note("Added", "button", "Checkout"))
+            page.set_viewport_size({"width": 390, "height": 320})
+            review.capture(page, "Details", "Head", Note("Context", "button", "Details " * 150))
+
+            gallery = review.save(browser)
+
+            # Read the PNG header directly so this test needs no image library.
+            def dimensions(name):
+                return unpack(">II", (gallery.parent / name).read_bytes()[16:24])
+
+            self.assertEqual(dimensions("01.png"), (1840, 948))
+            self.assertEqual(dimensions("02.png"), (790, 892))
+            self.assertEqual(dimensions("03.png"), (790, 892))
+            width, height = dimensions("04.png")
+            self.assertEqual(width, 790)
+            self.assertGreater(height, 368)
+
+            previous = gallery.read_bytes()
+            files = set(gallery.parent.iterdir())
+            (gallery.parent / "originals/02.png").unlink()
+            with self.assertRaises(FileNotFoundError):
+                review.save(browser)
+            self.assertEqual(gallery.read_bytes(), previous)
+            self.assertEqual(set(gallery.parent.iterdir()), files)
+            self.assertEqual(len(browser.contexts), 1)
+            browser.close()
+
     def test_review(self):
         with TemporaryDirectory() as tmp, sync_playwright() as pw:
             browser = pw.chromium.launch()

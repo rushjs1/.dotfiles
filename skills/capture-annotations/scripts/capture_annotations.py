@@ -6,7 +6,7 @@ from base64 import b64encode
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import quote
 
 from playwright.sync_api import Browser, Locator, Page
@@ -16,19 +16,9 @@ def png_url(png):
     return "data:image/png;base64," + b64encode(png).decode("ascii")
 
 
-def gallery_html(title, frames, *, exporting=False, editor=None, folder=None):
-    template = Path(__file__).resolve().parents[1] / "assets" / "gallery.html"
-    data = json.dumps(
-        {
-            "title": title,
-            "frames": frames,
-            "exporting": exporting,
-            "editor": editor,
-            "folder": folder,
-        }
-    )
+def script_json(value):
     # A label from a PR may contain an HTML closing script tag.
-    return template.read_text(encoding="utf-8").replace("REVIEW_DATA", data.replace("<", r"\u003c"))
+    return json.dumps(value).replace("<", r"\u003c")
 
 
 @dataclass
@@ -101,34 +91,44 @@ class Review:
         """Use the same layout for offline browsing and standalone PNGs."""
         if not self.frames:
             raise ValueError("No screenshots captured.")
-        # A remote preview may serve index.html alone, without its sibling PNGs.
-        frames = []
-        for frame in self.frames:
-            original = self.directory / "originals" / frame["file"]
-            frames.append({**frame, "original": png_url(original.read_bytes())})
-
-        renderer = browser.new_page(device_scale_factor=1)
-        try:
-            renderer.set_content(gallery_html(self.title, frames, exporting=True))
-            article = renderer.locator("article")
-            for index, frame in enumerate(frames):
-                renderer.evaluate("index => show(index)", index)
-                size = article.evaluate("el => ({width: el.offsetWidth, height: el.offsetHeight})")
-                renderer.set_viewport_size(size)
-                path = self.directory / frame["file"]
-                frame["annotated"] = png_url(article.screenshot(path=path))
-                print(f"{frame['state']} · {frame['revision']}  {path}")
-        finally:
-            renderer.close()
-
+        template = Path(__file__).resolve().parents[1] / "assets" / "gallery.html"
+        prefix, suffix = template.read_text(encoding="utf-8").split("REVIEW_DATA")
         editor = None
         if which("code"):
             editor = "vscode"
         elif which("cursor"):
             editor = "cursor"
         gallery = self.directory / "index.html"
-        html = gallery_html(self.title, frames, editor=editor, folder=self.directory.name)
-        gallery.write_text(html, encoding="utf-8")
+        options = {"title": self.title, "editor": editor, "folder": self.directory.name}
+        # Publish only a complete gallery, even if a later screenshot fails.
+        with (
+            TemporaryDirectory(dir=self.directory) as tmp,
+            browser.new_page(device_scale_factor=1) as renderer,
+        ):
+            pending = Path(tmp) / gallery.name
+            with pending.open("w", encoding="utf-8") as output:
+                # The renderer only needs metadata and the current original.
+                data = script_json([{"title": self.title, "exporting": True}, self.frames])
+                renderer.set_content(prefix + data + suffix)
+                output.write(prefix + "[" + script_json(options) + ",[")
+                for index, frame in enumerate(self.frames):
+                    path = self.directory / frame["file"]
+                    original = png_url((self.directory / "originals" / frame["file"]).read_bytes())
+                    size = renderer.evaluate("([i, src]) => show(i, src)", [index, original])
+                    # Export CSS hides navigation and sizes the article independently
+                    # of the viewport, so the whole viewport can capture it exactly.
+                    if renderer.viewport_size != size:
+                        renderer.set_viewport_size(size)
+                    annotated = png_url(renderer.screenshot(path=path))
+                    # Remote previews may serve only index.html. Embed one pair at a time.
+                    if index:
+                        output.write(",")
+                    output.write(
+                        script_json({**frame, "original": original, "annotated": annotated})
+                    )
+                    print(f"{frame['state']} · {frame['revision']}  {path}")
+                output.write("]]" + suffix)
+            pending.replace(gallery)
         print(f"Portable gallery  {gallery}")
         if editor:
             command = "code" if editor == "vscode" else "cursor"
