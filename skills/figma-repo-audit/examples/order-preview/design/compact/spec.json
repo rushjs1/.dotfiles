@@ -1,0 +1,130 @@
+{
+  "schema": 1,
+  "map": {
+    "fileKey": "RepoAuditControl",
+    "frameId": "1418927300:8",
+    "frameSelector": ".tile",
+    "viewport": {
+      "width": 375,
+      "height": 400
+    },
+    "targets": [
+      {
+        "id": "1418927300:8",
+        "selector": ".tile",
+        "fields": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "backgroundColor"
+        ]
+      },
+      {
+        "id": "1418927300:9",
+        "selector": ".accent",
+        "fields": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "backgroundColor"
+        ]
+      },
+      {
+        "id": "1418927300:10",
+        "selector": ".line",
+        "fields": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "backgroundColor"
+        ]
+      },
+      {
+        "id": "1418927300:11",
+        "selector": ".detail",
+        "fields": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "backgroundColor"
+        ]
+      },
+      {
+        "id": "1418927300:12",
+        "selector": ".mark",
+        "fields": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "backgroundColor"
+        ]
+      },
+      {
+        "id": "1418927300:13",
+        "selector": ".dot",
+        "fields": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "backgroundColor"
+        ]
+      }
+    ]
+  },
+  "source": "fig-export",
+  "version": "sha256:5d4ecde0c966a338262746b267b6503bc33f57482f84f8033cb0efca21e8a482",
+  "capturedAt": "2026-12-08T19:26:07.971834+00:00",
+  "values": {
+    "1418927300:8": {
+      "x": 0,
+      "y": 0,
+      "width": 156,
+      "height": 72,
+      "backgroundColor": "#f4f8fa"
+    },
+    "1418927300:9": {
+      "x": 0,
+      "y": 0,
+      "width": 5,
+      "height": 72,
+      "backgroundColor": "#166b52"
+    },
+    "1418927300:10": {
+      "x": 16,
+      "y": 20,
+      "width": 64,
+      "height": 6,
+      "backgroundColor": "#2a3c47"
+    },
+    "1418927300:11": {
+      "x": 16,
+      "y": 36,
+      "width": 92,
+      "height": 4,
+      "backgroundColor": "#6c7d86"
+    },
+    "1418927300:12": {
+      "x": 138,
+      "y": 18,
+      "width": 5,
+      "height": 5,
+      "backgroundColor": "#c2673d"
+    },
+    "1418927300:13": {
+      "x": 147,
+      "y": 63,
+      "width": 1,
+      "height": 1,
+      "backgroundColor": "#505a64"
+    }
+  },
+  "referenceSha256": "bc171cfa923adcb251e9a9c168c6fef06c1bfd4e52349236266ae912d0d37d31",
+  "sourcePage": "Repository verification trials",
+  "referenceSource": "local-export-render"
+}

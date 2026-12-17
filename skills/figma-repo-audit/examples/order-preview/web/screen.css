@@ -1,0 +1,12 @@
+body {margin: 14px; background: white}
+.tile {appearance:none; position:relative; display:block; padding:0; border:0; outline:0; width:200px; height:72px; background:rgb(244,248,250)}
+.tile span {display:block; position:absolute}
+.accent {inset:0 auto 0 0; width:5px; background:rgb(22,107,82)}
+.line {left:16px; top:20px; width:64px; height:6px; background:rgb(42,60,71)}
+.detail {left:16px; top:36px; width:92px; height:4px; background:rgb(108,125,134)}
+.mark {right:13px; top:18px; width:5px; height:5px; background:rgb(194,103,61)}
+.dot {right:8px; bottom:8px; width:1px; height:1px; background:rgb(80,90,100)}
+@media (max-width: 400px) {.tile {width:156px}}
+.tile[aria-expanded=true] {height:96px}
+.tile[aria-expanded=true] .line {width:104px}
+.tile[aria-expanded=true] .detail {width:140px}
