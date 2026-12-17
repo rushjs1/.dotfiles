@@ -1,0 +1,4 @@
+interface:
+  display_name: "Capture annotations"
+  short_description: "Show UI changes and review findings on screenshots"
+  default_prompt: "Use $capture-annotations to show what changed in this PR and illustrate any visual regressions."

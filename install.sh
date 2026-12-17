@@ -92,6 +92,8 @@ for skill_file in "$DOTFILES_DIR"/skills/*/SKILL.md; do
   link_dotfile "$skill_dir" "$HOME/.pi/agent/skills/$skill_name"
 done
 
+link_dotfile "$DOTFILES_DIR/claude/rules/capture-annotations.md" "$HOME/.claude/rules/capture-annotations.md"
+
 if [[ "$INSTALL_OS" == "Linux" ]]; then
   link_dotfile "$DOTFILES_DIR/omarchy/shell.json" "$HOME/.config/omarchy/shell.json"
   link_dotfile "$DOTFILES_DIR/hypr/bindings.lua" "$HOME/.config/hypr/bindings.lua"
