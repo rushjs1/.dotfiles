@@ -17,14 +17,10 @@ from incidents import DEFAULTS, Recorder, settings
 
 class HistoryTest(unittest.TestCase):
     def setUp(self):
-        folder = TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        env = patch.dict(os.environ, XDG_STATE_HOME=folder.name, XDG_CONFIG_HOME=folder.name)
-        env.start()
-        self.addCleanup(env.stop)
-        self.file = Path(folder.name) / "health-check" / "telemetry.sqlite3"
-        self.db = history.connect()
-        self.addCleanup(self.db.close)
+        folder = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=folder, XDG_CONFIG_HOME=folder))
+        self.file = Path(folder) / "health-check" / "telemetry.sqlite3"
+        self.db = self.enterContext(closing(history.connect()))
         self.alerts = []
         self.rec = Recorder(self.db, DEFAULTS, self.alerts.append)
 
@@ -76,6 +72,15 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(due, [15, 75])
         self.assertEqual(self.row("SELECT count(*) FROM incident_samples"), (20,))
         self.assertEqual(self.row("SELECT count(*) FROM incidents WHERE outcome='stopped'"), (2,))
+
+    def test_later_detection_can_extend_the_lookback(self):
+        for t in range(0, 205, 5):
+            self.sample(t, ram_pct=95 if t >= 150 else 40, gpu_pct=99 if t >= 170 else 0)
+        self.assertEqual(self.row("SELECT min(ts) FROM incident_samples"), (50,))
+        for t in (205, 210):
+            self.sample(t, ram_pct=95, gpu_pct=99)
+        self.assertEqual(self.alerts, ["gpu_pct", "ram_pct"])
+        self.assertEqual(self.row("SELECT min(ts),max(ts),count(*) FROM incident_samples"), (30,210,37))
 
     def test_kernel_burst_and_recovery_after_crash(self):
         self.sample(5)

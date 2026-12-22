@@ -15,6 +15,8 @@ from metrics import Sampler, process_snapshot, top_processes
 
 
 KERNEL_PATTERN = r"(?i)oom-kill:|out of memory: killed process|amdgpu.*GPU reset (begin|failed|succeeded)"
+JOURNAL_COMMAND = ("journalctl", "-k", "--follow", "--lines=0", "--no-pager",
+                   "--output=cat", "--grep", KERNEL_PATTERN)
 ALERTS = {
     "cpu_c": "Sustained high CPU temperature",
     "gpu_c": "Sustained high GPU temperature",
@@ -43,14 +45,6 @@ def notifier(enabled):
     return alert
 
 
-def watch_kernel():
-    return subprocess.Popen(
-        ["journalctl", "-k", "--follow", "--lines=0", "--no-pager",
-         "--output=cat", "--grep", KERNEL_PATTERN],
-        stdout=subprocess.PIPE, bufsize=0,
-    )
-
-
 def run(db):
     rules, notifications = settings()
     recorder = Recorder(db, rules, notifier(notifications))
@@ -71,7 +65,7 @@ def run(db):
         while running:
             if journal is None and time.monotonic() >= retry_at:
                 try:
-                    journal = watch_kernel()
+                    journal = subprocess.Popen(JOURNAL_COMMAND, stdout=subprocess.PIPE, bufsize=0)
                     pending = b""
                 except OSError:
                     print("Kernel journal unavailable, retrying in one minute", file=sys.stderr)
@@ -81,7 +75,7 @@ def run(db):
             if not running:
                 break
             if ready:
-                data = os.read(journal.stdout.fileno(), 65536)
+                data = journal.stdout.read(65536)
                 if data:
                     *lines, pending = (pending + data).split(b"\n")
                     for line in lines:

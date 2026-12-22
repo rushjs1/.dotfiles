@@ -6,6 +6,7 @@ import time
 
 from metrics import METRICS
 
+INSERT_DETAIL = f"INSERT OR IGNORE INTO incident_samples VALUES (:ts, {', '.join(':' + m for m in METRICS)})"
 COLUMNS = ", ".join(f"{m} REAL" for m in METRICS)
 STATS = ", ".join(
     f"{m} REAL, {m}_min REAL, {m}_max REAL, {m}_n INTEGER" for m in METRICS
@@ -79,11 +80,10 @@ def merge_rollups(db, rows):
         db.execute(f"INSERT OR REPLACE INTO {table} VALUES ({','.join('?' for _ in row)})", row)
 
 
-def save_detail(db, rows):
-    db.executemany(
-        f"INSERT OR IGNORE INTO incident_samples VALUES ({','.join('?' for _ in range(len(METRICS)+1))})",
-        ((ts, *(v[m] for m in METRICS)) for ts, v in rows),
-    )
+def drain_detail(db, pending, since):
+    while pending and pending[-1][0] >= since:
+        ts, values = pending.pop()
+        db.execute(INSERT_DETAIL, {"ts": ts, **values})
 
 
 def expire(db, now):

@@ -24,7 +24,6 @@ DEFAULTS = {
     "memory_pressure": Rule(10, 15),
     "io_pressure": Rule(10, 15),
 }
-KERNEL_EVENTS = ("oom", "gpu_reset")
 INTERVAL = 5
 LOOKBACK = 120
 
@@ -65,7 +64,8 @@ class Recorder:
         self.rules = rules
         self.alert = alert
         self.episodes = {}
-        self.recent = deque(maxlen=2 + math.ceil((LOOKBACK + max(r.seconds for r in rules.values())) / INTERVAL))
+        window = LOOKBACK + max(rule.seconds for rule in rules.values())
+        self.pending_detail = deque(maxlen=2 + math.ceil(window / INTERVAL))
         self.minute = []
         self.last = None
         self.day = None
@@ -82,7 +82,7 @@ class Recorder:
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (kind, event.start, now, now, rule.threshold if rule else None, event.peak)
             ).lastrowid
-            history.save_detail(self.db, (r for r in self.recent if r[0] >= event.start - LOOKBACK))
+            history.drain_detail(self.db, self.pending_detail, event.start - LOOKBACK)
         self.next_profile = 0
         self.alert(kind)
 
@@ -94,33 +94,31 @@ class Recorder:
             self.episodes[kind] = Episode(now, now, None)
             self._begin(kind, now)
 
-    def _finish(self, kind, now, outcome):
-        event = self.episodes.pop(kind)
+    def _update(self, event, outcome=None):
         if event.id is None:
             return
-        with self.db:
-            self.db.execute(
-                "UPDATE incidents SET last_seen=?, ended=?, peak=?, outcome=? WHERE id=?",
-                (event.last, now, event.peak, outcome, event.id))
-            history.save_detail(self.db, self.minute)
+        ended = max(event.last, self.last or 0) if outcome else None
+        self.db.execute(
+            "UPDATE incidents SET last_seen=?, ended=?, peak=?, outcome=? WHERE id=?",
+            (event.last, ended, event.peak, outcome, event.id))
+        history.drain_detail(self.db, self.pending_detail, event.start - LOOKBACK)
 
-    def flush(self):
-        if not self.minute:
-            return
+    def _finish(self, kind, outcome):
         with self.db:
-            history.merge_rollups(self.db, self.minute)
-            active = [e for e in self.episodes.values() if e.id is not None]
-            if active:
-                history.save_detail(self.db, self.minute)
-                self.db.executemany("UPDATE incidents SET last_seen=?, peak=? WHERE id=?",
-                                    ((e.last, e.peak, e.id) for e in active))
+            self._update(self.episodes.pop(kind), outcome)
+
+    def _flush(self, outcome=None):
+        with self.db:
+            if self.minute:
+                history.merge_rollups(self.db, self.minute)
+            for event in self.episodes.values():
+                self._update(event, outcome)
         self.minute.clear()
 
     def close(self, outcome="stopped"):
-        self.flush()
-        for kind, event in list(self.episodes.items()):
-            self._finish(kind, max(event.last, self.last or 0), outcome)
-        self.recent.clear()
+        self._flush(outcome)
+        self.episodes.clear()
+        self.pending_detail.clear()
         self.last = None
 
     def _check_gap(self, now):
@@ -130,7 +128,7 @@ class Recorder:
     def sample(self, now, values):
         self._check_gap(now)
         if self.minute and self.minute[0][0] // 60 != now // 60:
-            self.flush()
+            self._flush()
         day = time.localtime(now).tm_yday
         if day != self.day:
             with self.db:
@@ -138,23 +136,23 @@ class Recorder:
             self.day = day
         self.last = now
         self.minute.append((now, values))
-        self.recent.append((now, values))
+        self.pending_detail.append(self.minute[-1])
         for kind, rule in self.rules.items():
             reading = values[kind]
             if reading is not None and reading > rule.threshold:
-                if kind not in self.episodes:
+                event = self.episodes.get(kind)
+                if event is None:
                     self.episodes[kind] = Episode(now, now, reading)
-                event = self.episodes[kind]
+                    continue
                 event.last = now
                 event.peak = max(event.peak, reading)
                 if event.id is None and now - event.start >= rule.seconds:
                     self._begin(kind, now)
             elif kind in self.episodes:
-                self._finish(kind, now, "missing" if reading is None else "recovered")
-        for kind in KERNEL_EVENTS:
-            event = self.episodes.get(kind)
-            if event and now - event.last >= 30:
-                self._finish(kind, now, "captured")
+                self._finish(kind, "missing" if reading is None else "recovered")
+        for kind in self.episodes.keys() - self.rules.keys():
+            if now - self.episodes[kind].last >= 30:
+                self._finish(kind, "captured")
 
     def profile_due(self, now):
         if now >= self.next_profile and any(e.id is not None for e in self.episodes.values()):

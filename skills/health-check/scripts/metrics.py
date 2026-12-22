@@ -20,7 +20,14 @@ def _text(path):
         return f.read()
 
 
-def _number(path, scale=1):
+def read_optional(path):
+    try:
+        return _text(path).strip()
+    except OSError:
+        return None
+
+
+def read_number(path, scale=1):
     try:
         value = float(_text(path)) / scale
         return value if math.isfinite(value) else None
@@ -30,31 +37,52 @@ def _number(path, scale=1):
 
 def cpu_times():
     # user nice system idle iowait irq softirq steal; guest is already in user/nice.
-    with open('/proc/stat') as f:
-        return list(map(int, f.readline().split()[1:9]))
+    try:
+        with open('/proc/stat') as f:
+            return list(map(int, f.readline().split()[1:9]))
+    except (OSError, ValueError):
+        return []
+
+
+def cpu_percentages(before, after):
+    delta = [new - old for old, new in zip(before, after)]
+    total = sum(delta)
+    if len(delta) != 8 or total <= 0 or min(delta) < 0:
+        return None, None, None
+    busy = total - delta[3] - delta[4]
+    return tuple(round(100 * ticks / total, 2) for ticks in (busy, delta[4], delta[7]))
+
+
+def memory_kib():
+    keys = ('MemTotal', 'MemAvailable', 'SwapTotal', 'SwapFree')
+    mem = {}
+    with open('/proc/meminfo') as f:
+        for line in f:
+            key, value = line.split(':', 1)
+            if key in keys:
+                mem[key] = int(value.split()[0])
+                if len(mem) == len(keys):
+                    break
+    return mem
 
 
 def _amdgpu_device():
     for card in sorted(Path('/sys/class/drm').glob('card[0-9]*')):
-        if '-' not in card.name and os.path.basename(
-                os.path.realpath(card / 'device' / 'driver')) == 'amdgpu':
+        if '-' not in card.name and (card / 'device/driver').resolve().name == 'amdgpu':
             return card / 'device'
     return None
 
 
 def gpu_busy():
     device = _amdgpu_device()
-    return None if device is None else _number(device / 'gpu_busy_percent')
+    return None if device is None else read_number(device / 'gpu_busy_percent')
 
 
 def _labelled(hwmon, kind, label):
     for label_path in sorted(hwmon.glob(f'{kind}*_label')):
-        try:
-            if _text(label_path).strip() != label:
-                continue
-        except OSError:
+        if read_optional(label_path) != label:
             continue
-        stem = label_path.name[:-len('_label')]
+        stem = label_path.name.removesuffix('_label')
         for suffix in ('_average', '_input') if kind == 'power' else ('_input',):
             if (hwmon / (stem + suffix)).exists():
                 return hwmon / (stem + suffix)
@@ -73,10 +101,7 @@ def _discover():
             paths['gpu_c'] = paths['gpu_c'] or _labelled(hwmon, 'temp', 'edge')
             paths['power'] = paths['power'] or _labelled(hwmon, 'power', 'PPT')
     for hwmon in sorted(Path('/sys/class/hwmon').glob('hwmon*')):
-        try:
-            name = _text(hwmon / 'name').strip()
-        except OSError:
-            continue
+        name = read_optional(hwmon / 'name')
         if name == 'k10temp' and paths['cpu_c'] is None:
             paths['cpu_c'] = _labelled(hwmon, 'temp', 'Tctl')
         elif name == 'nvme':
@@ -86,42 +111,14 @@ def _discover():
     return paths
 
 
-def _psi(resource):
-    try:
-        with open(f'/proc/pressure/{resource}') as f:
-            return float(f.readline().split()[1].removeprefix('avg10='))
-    except (OSError, IndexError, ValueError):
-        return None
-
-
 class Sampler:
     def __init__(self):
-        self._paths = None
         self._rediscover_at = 0
-        self._cpu = None
-        self._prime_cpu()
-
-    def _prime_cpu(self):
-        try:
-            self._cpu = cpu_times()
-        except (OSError, ValueError):
-            self._cpu = None
-
-    def _cpu_usage(self):
-        before = self._cpu
-        self._prime_cpu()
-        if not before or not self._cpu or len(before) != 8 or len(self._cpu) != 8:
-            return None, None
-        delta = [new - old for old, new in zip(before, self._cpu)]
-        total = sum(delta)
-        if total <= 0 or min(delta) < 0:
-            return None, None
-        return (round(100 * (total - delta[3] - delta[4]) / total, 2),
-                round(100 * delta[4] / total, 2))
+        self._cpu = cpu_times()
 
     def _sysfs(self, key, scale=1):
         path = self._paths[key]
-        value = None if path is None else _number(path, scale)
+        value = None if path is None else read_number(path, scale)
         if path is not None and value is None:
             self._rediscover_at = 0
         return value
@@ -131,20 +128,15 @@ class Sampler:
             self._paths = _discover()
             self._rediscover_at = time.monotonic() + REDISCOVER_SECONDS
         out = dict.fromkeys(METRICS)
-        out['cpu_pct'], out['iowait_pct'] = self._cpu_usage()
+        current = cpu_times()
+        out['cpu_pct'], out['iowait_pct'], _ = cpu_percentages(self._cpu, current)
+        self._cpu = current
         try:
             out['load1'] = os.getloadavg()[0]
         except OSError:
             pass
         try:
-            mem = {}
-            with open('/proc/meminfo') as f:
-                for line in f:
-                    key, value = line.split(':', 1)
-                    if key in ('MemTotal', 'MemAvailable', 'SwapTotal', 'SwapFree'):
-                        mem[key] = int(value.split()[0])
-                        if len(mem) == 4:
-                            break
+            mem = memory_kib()
             out['ram_pct'] = round(100 * (1 - mem['MemAvailable'] / mem['MemTotal']), 2)
             out['available_mib'] = round(mem['MemAvailable'] / 1024, 1)
             out['swap_mib'] = round((mem['SwapTotal'] - mem['SwapFree']) / 1024, 1)
@@ -156,23 +148,25 @@ class Sampler:
         out['cpu_c'] = self._sysfs('cpu_c', 1000)
         out['gpu_c'] = self._sysfs('gpu_c', 1000)
         out['power_w'] = self._sysfs('power', 1_000_000)
-        ssd = [t for t in (_number(p, 1000) for p in self._paths['ssd']) if t is not None]
+        ssd = [t for t in (read_number(p, 1000) for p in self._paths['ssd']) if t is not None]
         if len(ssd) < len(self._paths['ssd']):
             self._rediscover_at = 0
         out['ssd_c'] = max(ssd, default=None)
-        out['memory_pressure'] = _psi('memory')
-        out['io_pressure'] = _psi('io')
-        out['cpu_pressure'] = _psi('cpu')
+        for resource in ('memory', 'io', 'cpu'):
+            try:
+                with open(f'/proc/pressure/{resource}') as f:
+                    out[f'{resource}_pressure'] = float(f.readline().split()[1].removeprefix('avg10='))
+            except (OSError, IndexError, ValueError):
+                pass
         return out
 
 
 def _gpu_clients(pid):
-    clients = {}
     fd_dir = f'/proc/{pid}/fd'
     try:
         fds = os.listdir(fd_dir)
     except OSError:
-        return clients
+        return
     for fd in fds:
         try:
             if not os.readlink(f'{fd_dir}/{fd}').startswith('/dev/dri/'):
@@ -185,10 +179,9 @@ def _gpu_clients(pid):
             # amdgpu omits engines that have never run, so a missing line means 0 ns.
             value, unit = info.get('drm-engine-gfx', '0 ns').split()
             if unit == 'ns':
-                clients[key] = max(clients.get(key, 0), int(value))
-        except (OSError, ValueError, IndexError):
+                yield key, int(value)
+        except (OSError, ValueError):
             continue
-    return clients
 
 
 class Process(NamedTuple):
@@ -212,8 +205,7 @@ class Usage(NamedTuple):
     gpu_gfx_pct: float | None
 
 
-def process_snapshot():
-    procs, clients = {}, {}
+def iter_processes():
     me = os.getpid()
     for name in os.listdir('/proc'):
         if not name.isdecimal() or int(name) == me:
@@ -223,13 +215,19 @@ def process_snapshot():
             stat = _text(f'/proc/{pid}/stat')
             end = stat.rindex(')')
             fields = stat[end + 2:].split()
-            procs[pid] = Process(int(fields[19]), stat[stat.index('(') + 1:end],
-                                 int(fields[11]) + int(fields[12]), int(fields[21]))
+            yield pid, Process(int(fields[19]), stat[stat.index('(') + 1:end],
+                               int(fields[11]) + int(fields[12]), int(fields[21]))
         except (OSError, ValueError, IndexError):
             continue
-        for key, ns in _gpu_clients(pid).items():
+
+
+def process_snapshot():
+    procs, clients = {}, {}
+    for pid, proc in iter_processes():
+        procs[pid] = proc
+        for key, ns in _gpu_clients(pid):
             owner, previous = clients.get(key, (pid, ns))
-            if (procs[pid].start, pid) < (procs[owner].start, owner):
+            if (proc.start, pid) < (procs[owner].start, owner):
                 owner = pid
             clients[key] = owner, max(ns, previous)
     return Snapshot(time.monotonic(), procs, clients)
