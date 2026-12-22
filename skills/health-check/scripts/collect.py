@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Collect current Linux health evidence without changing the machine."""
+"""Collect Linux health evidence and optionally save a local summary."""
 
 import argparse
+from contextlib import closing
 from datetime import datetime
 import json
 import os
 from pathlib import Path
 import platform
 import shutil
+import sqlite3
 import subprocess
+import sys
 import time
+
+from metrics import cpu_times, gpu_busy
 
 
 def read(path):
@@ -31,11 +36,6 @@ def command(*args):
                 "stderr": result.stderr.strip()}
     except (OSError, subprocess.TimeoutExpired) as error:
         return {"unavailable": str(error)}
-
-
-def cpu_times():
-    # guest/guest_nice are already included in user/nice; do not count them twice.
-    return list(map(int, Path('/proc/stat').read_text().splitlines()[0].split()[1:9]))
 
 
 def processes():
@@ -114,6 +114,8 @@ def swap_counters():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--record', action='store_true',
+                        help='Append a numeric summary to private health history')
     parser.add_argument('--seconds', type=int, default=30, help='Sample duration, 2–60 seconds')
     args = parser.parse_args()
     if not 2 <= args.seconds <= 60:
@@ -127,6 +129,7 @@ def main():
     first_processes = processes()
     first_swap = swap_counters()
     samples = [sensors()]
+    gpu_samples = [gpu_busy()]
     busy_samples = []
     deadline = start + args.seconds
     while True:
@@ -141,6 +144,7 @@ def main():
             busy_samples.append(round(100 * (total - delta[3] - delta[4]) / total, 2))
         previous_cpu = current
         samples.append(sensors())
+        gpu_samples.append(gpu_busy())
     final_processes = processes()
     elapsed = time.monotonic() - start
     final_swap = swap_counters()
@@ -167,6 +171,7 @@ def main():
                                "mean": round(sum(values) / len(values), 2),
                                "last": round(values[-1], 2)})
 
+    gpu_samples = [v for v in gpu_samples if v is not None]
     report = {
         "sample_started_at": started_at,
         "sample_ended_at": datetime.now().astimezone().isoformat(timespec='seconds'),
@@ -180,6 +185,8 @@ def main():
                 "iowait_pct": round(100 * delta[4] / total, 2) if total else None,
                 "steal_pct": round(100 * delta[7] / total, 2) if total else None,
                 "busy_pct_samples": busy_samples},
+        "gpu": {"busy_pct": round(sum(gpu_samples) / len(gpu_samples), 2) if gpu_samples else None,
+                "peak_pct": max(gpu_samples, default=None), "samples": len(gpu_samples)},
         "memory": memory(),
         "swap_pages_during_sample": {key: final_swap[key] - first_swap[key] for key in first_swap},
         "pressure": {key: read('/proc/pressure/' + key) for key in ('cpu', 'memory', 'io')},
@@ -214,6 +221,15 @@ def main():
         ),
         "errors_last_hour": command('journalctl', '-b', '--since', '1 hour ago', '-p', '0..3', '--no-pager', '-n', '50'),
     }
+    if args.record:
+        import history
+        try:
+            with closing(history.connect()) as db, db:
+                history.save_check(db, report)
+            report["recorded"] = True
+        except (OSError, sqlite3.Error) as error:
+            report["recorded"] = False
+            print(f"Could not save health summary: {error}", file=sys.stderr)
     print(json.dumps(report, indent=2))
 
 
