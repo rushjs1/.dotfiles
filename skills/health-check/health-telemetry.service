@@ -1,0 +1,18 @@
+[Unit]
+Description=Local PC health and incident history
+StartLimitIntervalSec=5min
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -B %h/.dotfiles/skills/health-check/scripts/monitor.py
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=15
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

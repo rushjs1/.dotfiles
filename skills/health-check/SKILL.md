@@ -1,23 +1,25 @@
 ---
 name: health-check
-description: Check this Linux PC's vitals, assess whether it needs shutting down, and estimate monthly electricity cost in Indianapolis. Use for /health-check or requests for this computer's health.
+description: Check this Linux PC's vitals, shutdown needs, and electricity cost. Investigate past CPU, GPU, temperature, memory, pressure, and app activity in local telemetry. Use for /health-check, slowdowns, or resource history.
 ---
 
 # Health check
 
-Assess whether this computer needs attention or shutdown. Collect fresh readings each time. Default the electricity estimate to Indianapolis, Indiana.
+For a current health check, collect fresh readings and assess whether this computer needs attention or shutdown. Default the electricity estimate to Indianapolis, Indiana.
+
+For a historical question, use [the telemetry queries](TELEMETRY.md) with `sqlite3 -readonly`. Answer the requested time range in local time. Report gaps, the number of readings, and when available history starts. Use incident details and process samples to investigate spikes. Distinguish correlation from cause. Skip the current diagnosis and electricity estimate for history-only questions.
 
 ## Collect the vitals
 
 Run from this skill's directory:
 
 ```bash
-python3 scripts/collect.py --seconds 30
+python3 -B scripts/collect.py --seconds 30 --record
 ```
 
-The collector prints JSON with CPU, memory, swap, pressure, temperatures, processes, disk space, failed services, and kernel errors.
+The collector prints JSON with CPU, AMD GPU activity, memory, swap, pressure, temperatures, processes, disk space, failed services, and kernel errors. The `--record` flag saves only numeric summary fields in the local database. Check `recorded` and disclose any failure. Omit the flag if the user wants no history. Compare with recent history when it helps explain a finding.
 
-Use read-only diagnostics. Do not install tools, stress-test, change settings, stop processes, or shut down unless separately requested.
+Keep diagnostics read-only apart from the local summary. Do not install tools, stress-test, change settings, stop processes, or shut down unless separately requested.
 
 Interpret the readings with these limits:
 
